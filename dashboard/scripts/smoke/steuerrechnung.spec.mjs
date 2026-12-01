@@ -58,5 +58,17 @@ check("kleiner Gewinn: Steuer 0", t3.steuerGesamt, 0);
 const t4 = S.taxChain(-5_000, 460, 24_500, 2026);
 check("Verlust: Steuer 0", t4.steuerGesamt, 0);
 
+// EUSt laut Konto ersetzt nur die angenommene Vorsteuer auf Ware — der Gewinn bleibt gleich
+const basis = { salonBrutto: 50_000, salonMaterialRate: 0, shopBrutto: 200_000, shopMaterialRate: 50, shopFeeRate: 4, ustRate: 19,
+  employees: [{ name: "x", brutto: 30_000 }], agRate: 0, shopifyPlan: 105, shopifyPos: 79, shopifyApps: 500, shippingCount: 800,
+  shippingPrice: 5, otherExpenses: [{ label: "Miete", netto: 3_000, ustRate: 19 }], gewstHebesatz: 460, gewstFreibetrag: 24_500 };
+const ohne = S.compute(basis, 2026), mit = S.compute({ ...basis, eustKonto: 55_000 }, 2026), null0 = S.compute({ ...basis, eustKonto: 0 }, 2026);
+check("ohne EUSt-Wert: Annahme 19 % auf Ware", ohne.eustAusKonto, false);
+near("ohne EUSt-Wert: Vorsteuer Ware = 19/119 Material-Brutto", ohne.vstWare, 100_000 * 19 / 119, 0.01);
+near("mit EUSt: Vorsteuer Ware = EUSt", mit.vstWare, 55_000, 0.001);
+near("mit EUSt: Zahllast sinkt um die Differenz", ohne.ustZahllast - mit.ustZahllast, 55_000 - 100_000 * 19 / 119, 0.01);
+near("EUSt ändert den Gewinn nicht", mit.gewinnVorSteuern, ohne.gewinnVorSteuern, 0.001);
+near("EUSt 0 (keine Einfuhr) = keine Vorsteuer auf Ware", null0.vstWare, 0, 0.001);
+
 console.log(`steuerrechnung: PASS: ${pass} ok, ${fail} Fehler`);
 if (fail) { console.log(fails.join("\n")); process.exit(1); }

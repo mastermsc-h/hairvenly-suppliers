@@ -5,7 +5,8 @@ import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { requireFeature } from "@/lib/auth";
 import { syncShopifyUmsatz } from "@/lib/shopify-umsatz";
 import { salonUmsatzJahr } from "@/lib/finanzen/salon-umsatz";
-import type { FinanzInput, FinanzMitarbeiter, FinanzMonatsdaten, MitarbeiterGehaltsVerlauf, SalonUmsatzMonat, ShopifyUmsatzMonat } from "@/lib/types";
+import { eustJeMonat } from "@/lib/steuer/ust-monate";
+import type { EustMonat, FinanzInput, FinanzMitarbeiter, FinanzMonatsdaten, MitarbeiterGehaltsVerlauf, SalonUmsatzMonat, ShopifyUmsatzMonat } from "@/lib/types";
 
 const PATH = "/finances/overview";
 
@@ -50,6 +51,13 @@ export async function fetchShopifyUmsatzJahr(jahr: number): Promise<ShopifyUmsat
 export async function fetchSalonUmsatzJahr(jahr: number): Promise<SalonUmsatzMonat[]> {
   await requireFeature("finances");
   return salonUmsatzJahr(jahr);
+}
+
+/** Echte Einfuhrumsatzsteuer je Monat (Zoll-Abbuchungen, Monat der Zollrechnung). */
+export async function fetchEustJahr(jahr: number): Promise<EustMonat[]> {
+  await requireFeature("finances");
+  if (!Number.isInteger(jahr) || jahr < 2000 || jahr > 2100) return [];
+  return eustJeMonat(jahr);
 }
 
 /** Einen Monat sofort neu aus Shopify holen (Button „Aktualisieren"). */

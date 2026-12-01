@@ -1,6 +1,6 @@
 import { requireFeature } from "@/lib/auth";
 import { type Locale } from "@/lib/i18n";
-import { fetchFinanzJahr, fetchSalonUmsatzJahr, fetchShopifyUmsatzJahr, fetchStaffGehaelter, fetchStaffGehaltsVerlauf } from "@/lib/actions/finanzen";
+import { fetchEustJahr, fetchFinanzJahr, fetchSalonUmsatzJahr, fetchShopifyUmsatzJahr, fetchStaffGehaelter, fetchStaffGehaltsVerlauf } from "@/lib/actions/finanzen";
 import { fetchSteuerPosten } from "@/lib/actions/steuer";
 import FinanceOverview from "./finance-overview";
 
@@ -9,13 +9,18 @@ export default async function FinanceOverviewPage() {
   const locale = (profile.language ?? "de") as Locale;
   const now = new Date();
   const jahr = now.getFullYear();
-  const [rows, posten, shopify, salon, staffEmployees, staffVerlauf] = await Promise.all([
+  const [rows, posten, shopify, salon, staffEmployees, staffVerlauf, eust] = await Promise.all([
     fetchFinanzJahr(jahr),
     fetchSteuerPosten(jahr),
     fetchShopifyUmsatzJahr(jahr),
     fetchSalonUmsatzJahr(jahr),
     fetchStaffGehaelter(), // liefert [] für Nicht-Admins (Gehälter sind Admin-only)
     fetchStaffGehaltsVerlauf(), // ebenso nur Admin
+    // Fehler → null: die Seite rechnet dann wie bisher mit der angenommenen Vorsteuer auf Ware
+    fetchEustJahr(jahr).catch((e) => {
+      console.warn("[finanzen] EUSt je Monat:", e instanceof Error ? e.message : e);
+      return null;
+    }),
   ]);
 
   return (
@@ -29,6 +34,7 @@ export default async function FinanceOverviewPage() {
       initialSalon={salon}
       staffEmployees={staffEmployees}
       staffVerlauf={staffVerlauf}
+      initialEust={eust}
     />
   );
 }

@@ -1,5 +1,6 @@
 import { createServiceClient } from "@/lib/supabase/server";
 import type { SteuerSplit } from "@/lib/bank/kategorien";
+import type { EustMonat } from "@/lib/types";
 
 type Sb = ReturnType<typeof createServiceClient>;
 
@@ -24,7 +25,7 @@ export const SALON_NICHT_GEMELDET = ["2026-07", "2026-08", "2026-09", "2026-10"]
 const GEMELDET_OHNE_SALON: Record<string, number> = { "2026-07": 14091.52, "2026-08": 27454.56, "2026-09": -10815, "2026-10": -14321.17 };
 export const SALON_NACHMELDUNG_ZEITRAUM = "Salon Jul–Okt 2026";
 /** Anteil der EUSt an einer Zoll-Abbuchung (Rest = Zoll 2,2 % auf den Warenwert, nicht abziehbar). */
-const EUST_ANTEIL = (0.19 * 1.022) / (0.022 + 0.19 * 1.022);
+export const EUST_ANTEIL = (0.19 * 1.022) / (0.022 + 0.19 * 1.022);
 
 export interface UstMonat {
   monat: string; // YYYY-MM
@@ -162,4 +163,31 @@ export async function ladeUstMonate(jahr: number, sb: Sb = createServiceClient()
       laufend: m === heute.slice(0, 7),
     };
   });
+}
+
+/**
+ * Echte Einfuhrumsatzsteuer je Monat eines Jahres (für Einnahmen & Ausgaben): Zoll-Abbuchungen
+ * (Kategorie st_eust) im Monat der Zollrechnung (eustZeitraum, wie ladeUstMonate), davon der
+ * EUSt-Anteil. Lädt bis Ende Januar des Folgejahres, weil Dezember-EUSt erst im Januar abgebucht wird.
+ */
+export async function eustJeMonat(jahr: number, sb: Sb = createServiceClient()): Promise<EustMonat[]> {
+  const buchungen = await alle<{ booking_date: string; amount: number; steuer_split: SteuerSplit[] | null }>((from, to) =>
+    sb.from("bank_transactions").select("booking_date, amount, steuer_split").eq("kategorie", "st_eust")
+      .gte("booking_date", `${jahr}-01-01`).lte("booking_date", `${jahr + 1}-01-31`).order("booking_date").order("id").range(from, to),
+  );
+  const by = new Map<string, EustMonat>();
+  for (const t of buchungen) {
+    const betrag = Number(t.amount);
+    if (!(betrag < 0)) continue;
+    const monat = eustZeitraum(t);
+    if (monat.slice(0, 4) !== String(jahr)) continue;
+    const m = by.get(monat) ?? { monat, abbuchung: 0, eust: 0, anzahl: 0 };
+    m.abbuchung -= betrag;
+    m.anzahl += 1;
+    by.set(monat, m);
+  }
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  return [...by.values()]
+    .map((m) => ({ ...m, abbuchung: r2(m.abbuchung), eust: r2(m.abbuchung * EUST_ANTEIL) }))
+    .sort((a, b) => a.monat.localeCompare(b.monat));
 }

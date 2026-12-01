@@ -110,7 +110,11 @@ export function compute(d: FinanzInput, jahr?: number) {
   const matShopVst = ust(matShopBrutto, 19);
   const matTotalBrutto = matSalonBrutto + matShopBrutto;
   const matTotalNetto = matSalonNetto + matShopNetto;
-  const matTotalVst = matSalonVst + matShopVst;
+  // Vorsteuer auf die Ware: echte EUSt des Monats laut Zoll-Abbuchungen, wenn eingespeist —
+  // sonst Annahme 19 % auf den Wareneinsatz. Der Gewinn hängt daran nicht (EUSt ist kein Aufwand).
+  const eustAusKonto = typeof d.eustKonto === "number" && Number.isFinite(d.eustKonto);
+  const vstWare = eustAusKonto ? (d.eustKonto as number) : matShopVst;
+  const matTotalVst = matSalonVst + vstWare;
 
   // C. Shopify
   const shopifyFees = shopNetto * (d.shopFeeRate / 100);
@@ -153,7 +157,7 @@ export function compute(d: FinanzInput, jahr?: number) {
     salonNetto, salonUst, shopNetto, shopUst, totalBrutto, totalNetto, totalUstEinnahmen,
     personnelRows, personnelBrutto, personnelAg, personnelTotal,
     matSalonBrutto, matSalonNetto, matSalonVst, matShopBrutto, matShopNetto, matShopVst,
-    matTotalBrutto, matTotalNetto, matTotalVst,
+    matTotalBrutto, matTotalNetto, matTotalVst, eustAusKonto, vstWare,
     shopifyFees, shopifyTotal,
     shippingBrutto, shippingNetto, shippingVst,
     otherTotal, otherVst, otherBrutto,

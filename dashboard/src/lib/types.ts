@@ -728,6 +728,9 @@ export interface FinanzInput {
   shopManuell?: boolean;
   /** true = Salon-Umsatz von Hand eingetragen; sonst Eingänge auf dem Treatwell-Konto */
   salonManuell?: boolean;
+  /** Echte EUSt des Monats laut Zoll-Abbuchungen — wird beim Anzeigen eingespeist, nie gespeichert.
+   *  Gesetzt: ersetzt die angenommene Vorsteuer (19 % auf den Wareneinsatz) in der USt-Rechnung. */
+  eustKonto?: number;
 }
 
 /** Salon-Umsatz eines Monats = Eingänge auf dem Treatwell-Konto (Sparkasse …6001). */
@@ -829,4 +832,14 @@ export interface MitarbeiterGehaltsVerlauf {
   start: string | null;
   /** Gehaltsänderungen aufsteigend: ab Datum (YYYY-MM-DD) gilt Bruttogehalt/Monat */
   gehaelter: Array<{ ab: string; brutto: number }>;
+}
+
+/** Einfuhrumsatzsteuer eines Monats (Monat der Zollrechnung) aus den Zoll-Abbuchungen. */
+export interface EustMonat {
+  monat: string; // YYYY-MM
+  /** Summe der Abbuchungen (EUSt + Zoll). */
+  abbuchung: number;
+  /** Davon EUSt (als Vorsteuer abziehbar). */
+  eust: number;
+  anzahl: number;
 }

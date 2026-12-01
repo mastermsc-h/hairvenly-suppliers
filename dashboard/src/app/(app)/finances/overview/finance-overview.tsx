@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { t, type Locale } from "@/lib/i18n";
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, Pencil, Plus, RefreshCw, Trash2, Users } from "lucide-react";
-import type { FinanzInput, FinanzMitarbeiter, FinanzMonatsdaten, MitarbeiterGehaltsVerlauf, SalonUmsatzMonat, ShopifyUmsatzMonat, SteuerArt, SteuerPosten } from "@/lib/types";
-import { aktualisiereShopifyUmsatz, fetchFinanzJahr, fetchSalonUmsatzJahr, fetchShopifyUmsatzJahr, saveFinanzMonat } from "@/lib/actions/finanzen";
+import type { EustMonat, FinanzInput, FinanzMitarbeiter, FinanzMonatsdaten, MitarbeiterGehaltsVerlauf, SalonUmsatzMonat, ShopifyUmsatzMonat, SteuerArt, SteuerPosten } from "@/lib/types";
+import { aktualisiereShopifyUmsatz, fetchEustJahr, fetchFinanzJahr, fetchSalonUmsatzJahr, fetchShopifyUmsatzJahr, saveFinanzMonat } from "@/lib/actions/finanzen";
 import { fetchSteuerPosten, upsertSteuerIst } from "@/lib/actions/steuer";
 import { compute, safeDiv, taxChain } from "@/lib/finanzen/steuerrechnung";
 
@@ -74,9 +74,11 @@ type Props = {
   initialSalon: SalonUmsatzMonat[];
   staffEmployees: FinanzMitarbeiter[];
   staffVerlauf?: MitarbeiterGehaltsVerlauf[];
+  /** Echte EUSt je Monat; null = nicht geladen → angenommene Vorsteuer auf Ware. */
+  initialEust?: EustMonat[] | null;
 };
 
-export default function FinanceOverview({ locale, initialJahr, initialMonat, initialRows, initialSteuerPosten, initialShopify, initialSalon, staffEmployees, staffVerlauf = [] }: Props) {
+export default function FinanceOverview({ locale, initialJahr, initialMonat, initialRows, initialSteuerPosten, initialShopify, initialSalon, staffEmployees, staffVerlauf = [], initialEust = null }: Props) {
   const [personalOffen, setPersonalOffen] = useState(false);
   const [jahr, setJahr] = useState(initialJahr);
   const [monat, setMonat] = useState(initialMonat);
@@ -93,6 +95,10 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
     Object.fromEntries(initialShopify.map((u) => [u.monat, u]))
   );
   // Salon-Umsatz je Monat aus dem Treatwell-Konto (Schlüssel YYYY-MM)
+  // Echte EUSt je Jahr → Monat. Fehlt ein Jahr, rechnet es mit der angenommenen Vorsteuer auf Ware.
+  const [eust, setEust] = useState<Record<number, Record<string, EustMonat>>>(() =>
+    initialEust ? { [initialJahr]: Object.fromEntries(initialEust.map((e) => [e.monat, e])) } : {}
+  );
   const [salon, setSalon] = useState<Record<string, SalonUmsatzMonat>>(() =>
     Object.fromEntries(initialSalon.map((u) => [u.monat, u]))
   );
@@ -118,12 +124,14 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
     setJahr(next);
     if (!loadedYears.includes(next)) {
       startYearLoad(async () => {
-        const [rows, posten, umsatz, salonJahr] = await Promise.all([
+        const [rows, posten, umsatz, salonJahr, eustJahr] = await Promise.all([
           fetchFinanzJahr(next),
           fetchSteuerPosten(next),
           fetchShopifyUmsatzJahr(next),
           fetchSalonUmsatzJahr(next),
+          fetchEustJahr(next).catch(() => null),
         ]);
+        if (eustJahr) setEust((prev) => ({ ...prev, [next]: Object.fromEntries(eustJahr.map((e) => [e.monat, e])) }));
         setShopify((prev) => ({ ...prev, ...Object.fromEntries(umsatz.map((u) => [u.monat, u])) }));
         setSalon((prev) => ({ ...prev, ...Object.fromEntries(salonJahr.map((u) => [u.monat, u])) }));
         setSaved((prev) => ({
@@ -145,6 +153,10 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
     let out = input;
     if (!input.shopManuell && u) out = { ...out, shopBrutto: u.netto };
     if (!input.salonManuell && sa) out = { ...out, salonBrutto: sa.brutto };
+    // Echte EUSt des Monats (0 = in dem Monat keine Einfuhr). Jahr nicht geladen → Annahme bleibt.
+    const ej = eust[j];
+    if (ej) out = { ...out, eustKonto: ej[ymOf(j, m)]?.eust ?? 0 };
+    else if (out.eustKonto !== undefined) out = { ...out, eustKonto: undefined };
     return out;
   }
 
@@ -170,6 +182,7 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
   const shopAusShopify = !!shopifyMonat && !current.shopManuell;
   const salonMonat = salon[ymOf(jahr, monat)] ?? null;
   const salonAusKonto = !!salonMonat && !current.salonManuell;
+  const eustMonat = eust[jahr]?.[ymOf(jahr, monat)] ?? null;
   const isPrefilled = !isSaved && !isEdited;
 
   const c = useMemo(() => compute(current, jahr), [current, jahr]);
@@ -222,7 +235,7 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
         return { monat: m, input, calc: input ? compute(input, jahr) : null };
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [jahr, saved, edits, shopify]
+    [jahr, saved, edits, shopify, salon, eust]
   );
   const recorded = yearMonths.filter((r) => r.calc);
   const yrNetto = recorded.reduce((s, r) => s + r.calc!.totalNetto, 0);
@@ -626,14 +639,25 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
                       <NumField value={current.shopMaterialRate} onCommit={(v) => update({ shopMaterialRate: v })} className={`${inputCls} w-16`} />
                       <span className="text-neutral-500 ml-1">%</span>
                     </td>
-                    <td className="py-1.5 text-right tabular-nums">{fmt(c.matShopBrutto)}</td>
+                    <td className="py-1.5 text-right tabular-nums">{c.eustAusKonto ? <span className="text-neutral-400">—</span> : fmt(c.matShopBrutto)}</td>
                     <td className="py-1.5 text-right tabular-nums">{fmt(c.matShopNetto)}</td>
-                    <td className="py-1.5 text-right tabular-nums">{fmt(c.matShopVst)}</td>
+                    <td className="py-1.5 text-right tabular-nums">{c.eustAusKonto ? <span className="text-neutral-400">—</span> : fmt(c.matShopVst)}</td>
                   </tr>
+                  {c.eustAusKonto && (
+                    <tr className="border-b border-neutral-100">
+                      <td className="py-1.5 text-neutral-700">
+                        Einfuhrumsatzsteuer <span className="text-xs text-neutral-500">laut Zoll-Abbuchungen</span>
+                      </td>
+                      <td />
+                      <td className="py-1.5 text-right tabular-nums">{fmt(c.vstWare)}</td>
+                      <td className="py-1.5 text-right text-xs text-neutral-400">kein Aufwand</td>
+                      <td className="py-1.5 text-right tabular-nums">{fmt(c.vstWare)}</td>
+                    </tr>
+                  )}
                   <tr className="bg-yellow-50 font-semibold text-yellow-800">
                     <td className="py-2">{t(locale, "finance.expenses.material.sum")}</td>
                     <td />
-                    <td className="py-2 text-right tabular-nums">{fmt(c.matTotalBrutto)}</td>
+                    <td className="py-2 text-right tabular-nums">{fmt(c.eustAusKonto ? c.matSalonBrutto + c.matShopNetto + c.vstWare : c.matTotalBrutto)}</td>
                     <td className="py-2 text-right tabular-nums">{fmt(c.matTotalNetto)}</td>
                     <td className="py-2 text-right tabular-nums">{fmt(c.matTotalVst)}</td>
                   </tr>
@@ -643,8 +667,15 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
                 Online-Shop: verkaufte kg (ohne zurückgeschickte Ware, die wieder ins Lager geht) × Einkaufspreis
                 (Amanda Ø 1.218 $/kg, Ebru 1.125 $/kg) ÷ Dollarkurs des Monats + 2,2 % Zoll, dazu Zubehör.
                 Der Einkaufspreis ist netto — „Netto“ ist der echte Aufwand. Die Einfuhrumsatzsteuer (19 %) wird beim Zoll
-                gezahlt und als Vorsteuer zurückgeholt; sie steht nur zur Info in den anderen Spalten.
+                gezahlt und als Vorsteuer zurückgeholt; sie ist kein Aufwand.
                 Der Prozentsatz ist Wareneinsatz ÷ Shop-Umsatz (netto zu netto).
+              </p>
+              <p className="mt-1 text-xs text-neutral-500">
+                {c.eustAusKonto
+                  ? eustMonat
+                    ? `Vorsteuer auf Ware = echte Einfuhrumsatzsteuer dieses Monats: ${eustMonat.anzahl} Zoll-Abbuchung${eustMonat.anzahl === 1 ? "" : "en"} über ${fmt(eustMonat.abbuchung)}, davon EUSt ${fmt(eustMonat.eust)} (Rest 2,2 % Zoll steckt im Wareneinsatz). Zugeordnet zum Monat der Zollrechnung. Die EUSt richtet sich nach den Lieferungen, nicht nach dem Verkauf.`
+                    : "Vorsteuer auf Ware: in diesem Monat keine Einfuhr verzollt — keine Einfuhrumsatzsteuer."
+                  : "Vorsteuer auf Ware ist hier eine Annahme (19 % auf den Wareneinsatz) — die Zoll-Abbuchungen konnten nicht geladen werden."}
               </p>
             </SubSection>
 
