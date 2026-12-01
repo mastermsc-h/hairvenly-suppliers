@@ -5,6 +5,7 @@ import { createServiceClient } from "@/lib/supabase/server";
 import { dedupeKeys, type BankRow } from "./rows";
 import { runKategorisierung } from "./kategorien-engine";
 import { lieferantenZahlungenAbgleichen } from "./lieferanten-zahlungen";
+import { verdaechtigeZahlungen } from "./zahlungs-pruefung";
 import { effektiveIban } from "./kategorien";
 import {
   institutionalCredit,
@@ -215,7 +216,10 @@ export async function runBankMatching(opts: { budgetMs?: number } = {}): Promise
   }
   // Vergessene Zahlungen an Auslandslieferanten nachtragen — Fehler hier stoppen nichts.
   try {
-    const lz = await lieferantenZahlungenAbgleichen(createServiceClient());
+    const sb = createServiceClient();
+    // Fehler bei der Prüfung blockieren nichts — dann wie bisher ohne Schutz
+    const verdaechtig = await verdaechtigeZahlungen(sb).catch(() => new Map<string, string>());
+    const lz = await lieferantenZahlungenAbgleichen(sb, { verdaechtig });
     summary.lieferantenZahlungen = { geprueft: lz.geprueft, gebucht: lz.gebucht.length, unklar: lz.unklar };
     summary.errors.push(...lz.errors.map((x) => `Lieferanten-Zahlung: ${x}`));
   } catch (e) {

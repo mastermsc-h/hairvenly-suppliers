@@ -225,3 +225,18 @@ export async function ladeZahlungsWarnungen(sb: SupabaseClient): Promise<Zahlung
   const offen = alle.filter((w) => !q.has(w.schluessel)).sort((a, b) => b.datum.localeCompare(a.datum));
   return { offen, geprueft: alle.length - offen.length };
 }
+
+/** txId → Grund für alle verdächtigen Überweisungen (Schutz für die automatische Zuordnung). */
+export async function verdaechtigeZahlungen(sb: SupabaseClient): Promise<Map<string, string>> {
+  const { data, error } = await sb
+    .from("bank_transactions")
+    .select("id, booking_date, amount, counterparty_name, purpose")
+    .lt("amount", 0)
+    .or("counterparty_name.ilike.%juancheng%,counterparty_name.ilike.%yw beauty%,counterparty_name.ilike.%ywbeauty%,counterparty_name.ilike.%beautymax%,counterparty_name.ilike.%mey sac%");
+  if (error) throw new Error(error.message);
+  const m = new Map<string, string>();
+  for (const w of pruefeZahlungen((data ?? []).map((t) => ({ ...t, booking_date: String(t.booking_date).slice(0, 10), amount: Number(t.amount) }) as ZpTx))) {
+    m.set(w.txId, w.titel);
+  }
+  return m;
+}

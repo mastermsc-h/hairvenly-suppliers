@@ -8,7 +8,6 @@
  * Jeder Kontoumsatz wird genau einmal verarbeitet (bank_transactions.lieferant_zahlung).
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { pruefeZahlungen, type ZpTx } from "./zahlungs-pruefung";
 
 export interface LzTx {
   id: string;
@@ -167,7 +166,10 @@ export interface LzLaufErgebnis {
 }
 
 /** Verarbeitet alle noch nicht verarbeiteten Überweisungen an Ebru/Amanda ab LZ_AB. */
-export async function lieferantenZahlungenAbgleichen(sb: SupabaseClient, opts: { dryRun?: boolean } = {}): Promise<LzLaufErgebnis> {
+export async function lieferantenZahlungenAbgleichen(
+  sb: SupabaseClient,
+  opts: { dryRun?: boolean; verdaechtig?: Map<string, string> } = {},
+): Promise<LzLaufErgebnis> {
   const res: LzLaufErgebnis = { geprueft: 0, gebucht: [], vorhanden: 0, unklar: 0, errors: [] };
   const { data: txs, error } = await sb
     .from("bank_transactions")
@@ -181,21 +183,9 @@ export async function lieferantenZahlungenAbgleichen(sb: SupabaseClient, opts: {
   if (!txs?.length) return res;
 
   const { data: sups } = await sb.from("suppliers").select("id, name");
-  // Verdächtige Überweisungen (Rechnung schon bezahlt, Teil doppelt …) nie automatisch buchen —
-  // sie landen als "unklar" im Warn-Widget. Fehler hier blockieren nichts (dann ohne Prüfung wie bisher).
-  const verdaechtig = new Map<string, string>();
-  try {
-    const { data: alle } = await sb
-      .from("bank_transactions")
-      .select("id, booking_date, amount, counterparty_name, purpose")
-      .lt("amount", 0)
-      .or("counterparty_name.ilike.%juancheng%,counterparty_name.ilike.%yw beauty%,counterparty_name.ilike.%ywbeauty%");
-    for (const w of pruefeZahlungen((alle ?? []).map((t) => ({ ...t, booking_date: String(t.booking_date).slice(0, 10), amount: Number(t.amount) }) as ZpTx))) {
-      verdaechtig.set(w.txId, w.titel);
-    }
-  } catch {
-    /* Prüfung optional */
-  }
+  // Verdächtige Überweisungen (Rechnung schon bezahlt, Teil doppelt …, siehe zahlungs-pruefung.ts) nie
+  // automatisch buchen — sie landen als "unklar" im Warn-Widget. Map txId → Grund, vom Aufrufer berechnet.
+  const verdaechtig = opts.verdaechtig ?? new Map<string, string>();
   for (const tx of txs as Array<LzTx & { amount: number }>) {
     const l = lieferantVon(tx.counterparty_name);
     if (!l) continue;
