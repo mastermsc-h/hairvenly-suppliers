@@ -688,6 +688,8 @@ export interface SteuerPosten {
   bank_betrag: number | null;
   bank_anzahl: number | null;
   bank_letzte_buchung: string | null;
+  /** Belege (Bucket steuer-belege), z.B. von Hi abgelegte Bescheide. */
+  dokumente?: Array<{ pfad: string; name: string; am: string }>;
   created_at: string;
   updated_at: string;
 }

@@ -370,3 +370,26 @@
 .hi-bezug button { font-size: 12px; padding: 4px 12px; border-radius: 999px; color: var(--hi-dim); transition: background 0.15s, color 0.15s; }
 .hi-bezug button[data-an="true"] { background: rgba(255, 199, 115, 0.16); color: var(--hi-gold); box-shadow: inset 0 0 0 1px rgba(255, 199, 115, 0.4); }
 .hi-du-bezug { display: inline-block; margin-right: 8px; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em; color: var(--hi-cyan); border: 1px solid rgba(70, 214, 255, 0.4); vertical-align: 1px; }
+
+/* Dateien in den Chat ziehen */
+.hi-ablegen {
+  position: absolute; inset: 8px; z-index: 30; border-radius: 20px; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 16px;
+  border: 2px dashed rgba(255, 199, 115, 0.7); background: rgba(8, 10, 24, 0.88); color: var(--hi-gold); font-weight: 600; font-size: 14px;
+  box-shadow: inset 0 0 40px rgba(255, 199, 115, 0.12);
+}
+.hi-ablegen small { color: var(--hi-dim); font-weight: 400; font-size: 12px; }
+.hi-anhang { display: grid; place-items: center; width: 34px; height: 38px; margin-left: -8px; flex-shrink: 0; color: var(--hi-dim); border-radius: 10px; }
+.hi-anhang:hover { color: var(--hi-gold); }
+.hi-dateien { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 4px 8px; }
+.hi-datei { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; font-size: 12px; color: var(--hi-text); padding: 4px 6px 4px 10px; border-radius: 999px; border: 1px solid var(--hi-rand); background: var(--hi-glas); }
+.hi-datei[data-status="ok"] { border-color: rgba(255, 199, 115, 0.45); }
+.hi-datei[data-status="fehler"] { border-color: rgba(248, 113, 113, 0.6); }
+.hi-datei-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
+.hi-datei-fehler { color: #fca5a5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
+.hi-datei button { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: var(--hi-dim); }
+.hi-datei button:hover { color: var(--hi-text); background: rgba(255, 255, 255, 0.08); }
+.hi-dreht { animation: hi-drehen 0.9s linear infinite; }
+@keyframes hi-drehen { to { transform: rotate(360deg); } }
+.hi-du-dateien { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.hi-du-dateien > span { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); }

@@ -94,7 +94,24 @@ export function entscheide(tx: LzTx, lieferant: LzLieferant, orders: LzOrder[], 
   if (da) return { art: "vorhanden", orderId: da.order_id, usd, rechnung: re?.nr ?? null };
 
   if (!re) return { art: "unklar", usd, rechnung: null, grund: "keine Rechnungsnummer im Verwendungszweck" };
-  const offen = orders.filter((o) => !NICHT_OFFEN.has(o.status) && o.remaining_balance > 0.01);
+  const r = positionZurRechnung(re, usd, lieferant, orders);
+  if ("grund" in r) return { art: "unklar", usd, rechnung: re.nr, grund: r.grund };
+  return { art: "buchen", orderId: r.order.id, label: r.order.label, usd, rechnung: re.nr };
+}
+
+/**
+ * Position zu einer Lieferanten-Rechnung finden — gemeinsam für Überweisungen (Kontoumsätze) und
+ * Belege, die man Hi gibt. usd = gezahlter Betrag (null bei Rechnung/Dokument ohne Zahlung).
+ * nurOffen=false: auch schon bezahlte Positionen (eine Rechnung gehört auch an eine bezahlte Position).
+ */
+export function positionZurRechnung(
+  re: LzRechnung,
+  usd: number | null,
+  lieferant: LzLieferant,
+  orders: LzOrder[],
+  nurOffen = true,
+): { order: LzOrder } | { grund: string } {
+  const offen = orders.filter((o) => !NICHT_OFFEN.has(o.status) && (!nurOffen || o.remaining_balance > 0.01));
   let kandidaten: LzOrder[];
 
   if (lieferant.key === "ebru") {
@@ -102,34 +119,37 @@ export function entscheide(tx: LzTx, lieferant: LzLieferant, orders: LzOrder[], 
     kandidaten = offen
       .filter((o) => o.label.toUpperCase().replace(/\s+/g, "").includes(re.nr))
       .sort((a, b) => (a.order_date ?? "").localeCompare(b.order_date ?? ""));
-    if (!kandidaten.length) return { art: "unklar", usd, rechnung: re.nr, grund: `keine offene Position mit „${re.nr}“` };
+    if (!kandidaten.length) return { grund: `keine ${nurOffen ? "offene " : ""}Position mit „${re.nr}“` };
+    if (usd == null) return { order: kandidaten[0] };
     // Mehrere Positionen zu einer Rechnung: älteste zuerst (Ratenzahlung)
     const ziel = kandidaten.find((o) => o.remaining_balance + 1 >= usd);
-    if (!ziel) return { art: "unklar", usd, rechnung: re.nr, grund: "Betrag größer als der offene Rest" };
-    return { art: "buchen", orderId: ziel.id, label: ziel.label, usd, rechnung: re.nr };
+    if (!ziel) return { grund: "Betrag größer als der offene Rest" };
+    return { order: ziel };
   }
 
   // Amanda: Rechnungsdatum ≈ Bestelldatum (0–7 Tage danach), "-Part N" → Position "(… pt. N)"
-  if (!re.datum) return { art: "unklar", usd, rechnung: re.nr, grund: "Rechnungsdatum nicht lesbar" };
+  if (!re.datum) return { grund: "Rechnungsdatum nicht lesbar" };
   kandidaten = offen.filter((o) => o.order_date && Math.abs(tage(o.order_date, re.datum!)) <= 7);
   if (re.teil) {
     const teil = kandidaten.filter((o) => new RegExp(`\\bpt\\.?\\s*${re.teil}\\b`, "i").test(o.label));
     if (teil.length === 1) kandidaten = teil;
   }
   // Betrag = genau der offene Rest einer Position → eindeutig
-  const exakt = kandidaten.filter((o) => Math.abs(o.remaining_balance - usd) < 1);
-  if (exakt.length === 1) kandidaten = exakt;
+  if (usd != null) {
+    const exakt = kandidaten.filter((o) => Math.abs(o.remaining_balance - usd) < 1);
+    if (exakt.length === 1) kandidaten = exakt;
+  }
   if (kandidaten.length > 1) {
     // Nächstes Bestelldatum vor/an der Rechnung, wenn nur eine Position so nah liegt
     const vorher = kandidaten.filter((o) => tage(o.order_date!, re.datum!) >= 0 && tage(o.order_date!, re.datum!) <= 3);
     if (vorher.length === 1) kandidaten = vorher;
   }
   if (kandidaten.length !== 1) {
-    return { art: "unklar", usd, rechnung: re.nr, grund: kandidaten.length ? `${kandidaten.length} Positionen kommen in Frage` : "keine offene Position zum Rechnungsdatum" };
+    return { grund: kandidaten.length ? `${kandidaten.length} Positionen kommen in Frage` : `keine ${nurOffen ? "offene " : ""}Position zum Rechnungsdatum` };
   }
   const ziel = kandidaten[0];
-  if (usd > ziel.remaining_balance + 1) return { art: "unklar", usd, rechnung: re.nr, grund: `Betrag größer als der offene Rest von „${ziel.label}“` };
-  return { art: "buchen", orderId: ziel.id, label: ziel.label, usd, rechnung: re.nr };
+  if (usd != null && usd > ziel.remaining_balance + 1) return { grund: `Betrag größer als der offene Rest von „${ziel.label}“` };
+  return { order: ziel };
 }
 
 // ── Lauf gegen die Datenbank ────────────────────────────────────────────────

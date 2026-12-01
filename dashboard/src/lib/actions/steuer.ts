@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { requireFeature } from "@/lib/auth";
 import type { SteuerPosten } from "@/lib/types";
 
@@ -156,4 +156,12 @@ export async function deleteSteuerPosten(id: string) {
   if (error) return { ok: false, error: error.message };
   revalidatePath(PATH);
   return { ok: true };
+}
+
+/** Kurzlebiger Link zu einem Beleg eines Steuerpostens (Bucket steuer-belege ist privat). */
+export async function steuerBelegLink(postenId: string, pfad: string): Promise<{ url?: string; error?: string }> {
+  await requireFeature("finances");
+  if (!pfad.startsWith(`${postenId}/`)) return { error: "Ungültiger Beleg" };
+  const { data, error } = await createServiceClient().storage.from("steuer-belege").createSignedUrl(pfad, 300);
+  return error || !data ? { error: error?.message ?? "Link fehlgeschlagen" } : { url: data.signedUrl };
 }

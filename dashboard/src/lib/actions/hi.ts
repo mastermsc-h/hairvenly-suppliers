@@ -12,6 +12,8 @@ import { ladeEinstellungen, ladeRohdaten } from "@/lib/liquiditaet/daten";
 import { prognose } from "@/lib/liquiditaet/rechnung";
 import { saveLiquiditaetEinstellungen, setZahlTermin } from "./liquiditaet";
 import { erstelleEintrag } from "./cockpit";
+import { randomUUID } from "node:crypto";
+import { EINGANG, dokumentAusfuehren, steuerBelegAnhaengen } from "@/lib/hi/dokumente";
 
 type Ergebnis = { ok: boolean; text: string };
 const MAX_ALTER_MS = 24 * 3600 * 1000;
@@ -26,7 +28,7 @@ async function ladeOffen(id: string) {
   // "fehler" darf erneut versucht werden — alle Wege sind wiederholbar (Steuer-Posten wird beim Ausführen neu gesucht)
   if (data.status !== "offen" && data.status !== "fehler") return { fehler: data.status === "ausgefuehrt" ? "Schon eingetragen" : "Nicht mehr offen" } as const;
   if (Date.now() - Date.parse(data.erstellt_am as string) > MAX_ALTER_MS) return { fehler: "Vorschlag ist älter als 24 Stunden — bitte Hi neu fragen" } as const;
-  return { sb, v: data as { id: string; art: string; daten: Record<string, unknown> } } as const;
+  return { sb, profilId: profile.id as string, v: data as { id: string; art: string; daten: Record<string, unknown> } } as const;
 }
 
 async function tiefpunkt(): Promise<string> {
@@ -62,10 +64,11 @@ export async function hiVorschlagAusfuehren(id: string): Promise<Ergebnis> {
       // beim Ausführen neu suchen: seit dem Vorschlag (oder einem halb gescheiterten Versuch) kann er angelegt worden sein
       const { data: da } = await sb.from("steuer_posten").select("id").eq("art", felder.art).eq("zeitraum", felder.zeitraum).limit(1);
       const vorhandenId = (da?.[0]?.id as string | undefined) ?? null;
-      const { error } = vorhandenId
-        ? await sb.from("steuer_posten").update(felder).eq("id", vorhandenId)
-        : await sb.from("steuer_posten").insert(felder);
+      const { data: gespeichert, error } = vorhandenId
+        ? await sb.from("steuer_posten").update(felder).eq("id", vorhandenId).select("id").single()
+        : await sb.from("steuer_posten").insert(felder).select("id").single();
       if (error) throw new Error(error.message);
+      if (d.datei && gespeichert?.id) await steuerBelegAnhaengen(sb, String(gespeichert.id), String(d.datei).trim());
       // ESt-/GewSt-Nachzahlung auch in „Erwartete Nachzahlungen“ (Liquidität) spiegeln, damit beide Stellen übereinstimmen
       if ((d.art === "est_nachzahlung" || d.art === "gewst_nachzahlung") && felder.richtung === "zahlung") {
         const e = await ladeEinstellungen(sb);
@@ -108,10 +111,14 @@ export async function hiVorschlagAusfuehren(id: string): Promise<Ergebnis> {
       const r = await erstelleEintrag({ art: d.art as "notiz" | "idee" | "aufgabe" | "meilenstein", titel: d.titel as string, text: (d.text as string) ?? "", daten: d.faellig ? { faellig: d.faellig as string } : {} });
       if (!r.ok) throw new Error(r.error ?? "Eintrag nicht gespeichert");
       revalidatePath("/start");
+    } else if (v.art === "dokument") {
+      text = await dokumentAusfuehren(sb, d, g.profilId);
+      revalidatePath(`/orders/${String(d.orderId)}`);
+      revalidatePath("/orders");
     } else {
       throw new Error("Unbekannte Art");
     }
-    if (v.art !== "eintrag") {
+    if (v.art !== "eintrag" && v.art !== "dokument") {
       const nachher = await tiefpunkt();
       if (nachher) text = `Eingetragen. Tiefpunkt jetzt ${nachher}${d.tiefpunktVorher ? ` (vorher ${d.tiefpunktVorher})` : ""}.`;
     }
@@ -130,4 +137,33 @@ export async function hiVorschlagVerwerfen(id: string): Promise<Ergebnis> {
   if ("fehler" in g) return { ok: false, text: g.fehler ?? "Fehler" };
   await g.sb.from("hi_vorschlaege").update({ status: "verworfen", erledigt_am: new Date().toISOString() }).eq("id", id);
   return { ok: true, text: "Verworfen." };
+}
+
+/** Signierte Upload-Ziele für Dateien, die man Hi in den Chat zieht (nur Admin, max. 6, je 25 MB). */
+export async function hiUploadZiele(
+  dateien: Array<{ name: string; type: string; size: number }>,
+): Promise<{ ok: true; ziele: Array<{ pfad: string; token: string }> } | { ok: false; error: string }> {
+  const profile = await requireProfile();
+  if (profile.role !== "admin") return { ok: false, error: "Nur für Admins" };
+  if (!dateien.length || dateien.length > 6) return { ok: false, error: "1 bis 6 Dateien auf einmal" };
+  const erlaubt = ["application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"];
+  for (const f of dateien) {
+    if (!erlaubt.includes(f.type)) return { ok: false, error: `${f.name}: nur PDF, JPG, PNG, WEBP oder HEIC` };
+    if (f.size > 25 * 1024 * 1024) return { ok: false, error: `${f.name} ist größer als 25 MB` };
+  }
+  const sb = createServiceClient();
+  // Eingang klein halten: eigene Dateien älter als 14 Tage entfernen (zugeordnete liegen längst an ihrem Platz)
+  const { data: alt } = await sb.storage.from(EINGANG).list(profile.id, { limit: 200, sortBy: { column: "created_at", order: "asc" } });
+  const grenze = Date.now() - 14 * 86_400_000;
+  const weg = (alt ?? []).filter((f) => f.created_at && Date.parse(f.created_at) < grenze).map((f) => `${profile.id}/${f.name}`);
+  if (weg.length) await sb.storage.from(EINGANG).remove(weg);
+  const ziele: Array<{ pfad: string; token: string }> = [];
+  for (const f of dateien) {
+    const safe = f.name.replace(/[^\w.\-]+/g, "_").slice(-100) || "datei";
+    const pfad = `${profile.id}/${randomUUID()}-${safe}`;
+    const { data, error } = await sb.storage.from(EINGANG).createSignedUploadUrl(pfad);
+    if (error || !data) return { ok: false, error: error?.message ?? "Upload-Ziel fehlgeschlagen" };
+    ziele.push({ pfad, token: data.token });
+  }
+  return { ok: true, ziele };
 }

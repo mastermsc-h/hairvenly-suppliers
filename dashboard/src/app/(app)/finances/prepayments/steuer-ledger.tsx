@@ -4,13 +4,24 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   Plus, Pencil, Trash2, Check, AlertTriangle, TrendingDown, TrendingUp,
-  Wallet, HandCoins, X,
+  Wallet, HandCoins, X, Paperclip,
 } from "lucide-react";
 import { t, type Locale } from "@/lib/i18n";
 import type { SteuerPosten, SteuerArt, SteuerRichtung } from "@/lib/types";
 import {
-  createSteuerPosten, updateSteuerPosten, deleteSteuerPosten, markSteuerBezahlt,
+  createSteuerPosten, updateSteuerPosten, deleteSteuerPosten, markSteuerBezahlt, steuerBelegLink,
 } from "@/lib/actions/steuer";
+
+/** Beleg in neuem Tab öffnen (signierter Link, 5 Minuten gültig). */
+async function belegOeffnen(postenId: string, pfad: string) {
+  const fenster = window.open("", "_blank");
+  const r = await steuerBelegLink(postenId, pfad);
+  if (r.url && fenster) fenster.location.href = r.url;
+  else {
+    fenster?.close();
+    alert(r.error ?? "Beleg konnte nicht geöffnet werden");
+  }
+}
 
 // ---- Helpers ----
 function fmt(n: number) {
@@ -226,6 +237,18 @@ export default function SteuerLedger({
                               {p.bescheid_ref && (
                                 <span className="block text-xs text-neutral-400">{p.bescheid_ref}</span>
                               )}
+                              {p.dokumente?.map((d) => (
+                                <button
+                                  key={d.pfad}
+                                  type="button"
+                                  onClick={() => void belegOeffnen(p.id, d.pfad)}
+                                  className="mt-0.5 flex max-w-[220px] items-center gap-1 text-xs text-blue-700 hover:underline"
+                                  title={`Beleg öffnen: ${d.name}`}
+                                >
+                                  <Paperclip size={11} className="shrink-0" />
+                                  <span className="truncate">{d.name}</span>
+                                </button>
+                              ))}
                             </td>
                             <td className="py-2 px-3 whitespace-nowrap text-neutral-600">
                               {fmtDate(p.faellig_am)}

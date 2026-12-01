@@ -16,6 +16,7 @@ import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { HI_SYSTEM } from "@/lib/hi/system";
 import { WERKZEUGE, fuehreAus, werkzeugLabel } from "@/lib/hi/werkzeuge";
 import { SCHREIB_WERKZEUGE, erstelleVorschlag, istSchreibWerkzeug } from "@/lib/hi/vorschlaege";
+import { anhangBloecke, pruefeAnhaenge } from "@/lib/hi/dokumente";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -68,13 +69,15 @@ export async function POST(req: Request) {
   const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).single();
   if (profile?.role !== "admin") return new Response("Nur für Admins", { status: 403 });
 
-  let body: { verlauf?: unknown; frage?: unknown; modus?: unknown; seite?: unknown; bezug?: unknown };
+  let body: { verlauf?: unknown; frage?: unknown; modus?: unknown; seite?: unknown; bezug?: unknown; anhaenge?: unknown };
   try {
     body = await req.json();
   } catch {
     return new Response("Ungültige Anfrage", { status: 400 });
   }
-  const frage = typeof body.frage === "string" ? body.frage.trim().slice(0, 8000) : "";
+  // In den Chat gezogene Dateien (liegen schon im Eingang, hier nur Pfade)
+  const anhaenge = pruefeAnhaenge(body.anhaenge, user.id);
+  const frage = (typeof body.frage === "string" ? body.frage.trim().slice(0, 8000) : "") || (anhaenge.length ? "Ordne die angehängten Dokumente bitte zu." : "");
   if (!frage) return new Response("Frage fehlt", { status: 400 });
   const vorher = kompakt(Array.isArray(body.verlauf) ? (body.verlauf as Anthropic.MessageParam[]) : []);
   // Standard: mittlere Denktiefe (Standard von Opus 5.5); "gründlich" für schwierige Analysen
@@ -93,10 +96,16 @@ export async function POST(req: Request) {
     : allgemein
       ? `\n\n(Bezug: ALLGEMEIN. Gefragt wurde zwar auf der Seite „${titelS}“ (${pfadS}), die Frage ist aber für das ganze Unternehmen gemeint — beantworte sie bereichsübergreifend und beschränke dich nicht auf diese Seite.)`
       : `\n\n<aktuelle_seite pfad="${pfadS}" titel="${titelS}">\n${String(s?.text ?? "").slice(0, 6000)}\n</aktuelle_seite>\n(Bezug: DIESE SEITE. Die Frage bezieht sich auf diese Dashboard-Seite und ihr Thema; der Text oben ist ihr sichtbarer Inhalt. Bleib bei diesem Thema: antworte aus dem, was die Seite zeigt, und nutze Werkzeuge nur, um Zahlen genau dieses Bereichs zu prüfen oder zu vertiefen. Zieh keine anderen Bereiche heran (z.B. Liquidität, Schulden, Lager, andere Lieferanten oder Steuern), wenn die Seite sie nicht zeigt — außer die Frage verlangt es ausdrücklich. Geht die Frage klar über die Seite hinaus, antworte knapp für diesen Bereich und sag in einem Satz, dass man mit dem Schalter „Allgemein“ das ganze Unternehmen fragen kann.)`;
-  const frageText = `${frage}${seitenText}\n\n(Heute ist ${heute}.)`;
+  const anh = anhaenge.length ? await anhangBloecke(anhaenge) : null;
+  const anhangText = anh
+    ? `\n\n<anhaenge>\n${anh.liste}\n</anhaenge>\n(Die Dateien oben sind diese Anhänge. Lies sie und ordne jede per vorschlag_dokument bzw. — bei Steuerbelegen — vorschlag_steuerposten mit datei zu; das gilt unabhängig vom Bezug-Schalter. Sag kurz, was du in jeder Datei erkannt hast.)`
+    : "";
+  const frageText = `${frage}${seitenText}${anhangText}\n\n(Heute ist ${heute}.)`;
   // Für den Verlauf nur Frage + kurzer Bezug — der Seitentext (bis 6.000 Zeichen) würde sonst bei jeder Folgefrage erneut bezahlt
-  const frageImVerlauf = `${frage}${pfadS ? `\n\n(Bezug: ${allgemein ? "allgemein" : `Seite „${titelS}“ (${pfadS})`})` : ""}`;
-  let messages: Anthropic.MessageParam[] = [...vorher, { role: "user", content: frageText }];
+  // Anhänge im Verlauf nur als Liste mit Pfad — Folgefragen („nein, das gehört zu …“) können die Datei so noch zuordnen
+  const frageImVerlauf = `${frage}${pfadS ? `\n\n(Bezug: ${allgemein ? "allgemein" : `Seite „${titelS}“ (${pfadS})`})` : ""}${anh ? `\n\n<anhaenge>\n${anh.liste}\n</anhaenge>` : ""}`;
+  const inhalt: Anthropic.MessageParam["content"] = anh?.bloecke.length ? [...anh.bloecke, { type: "text", text: frageText }] : frageText;
+  let messages: Anthropic.MessageParam[] = [...vorher, { role: "user", content: inhalt }];
   const beginn = Date.now();
   const nutzung = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, runden: 0 };
   const werkzeuge: string[] = [];

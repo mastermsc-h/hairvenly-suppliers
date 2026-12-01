@@ -9,8 +9,9 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { createServiceClient } from "@/lib/supabase/server";
 import { ladeEinstellungen, ladePrognose, ladeRatenDaten, ladeRohdaten } from "@/lib/liquiditaet/daten";
 import { prognose, rateSchluessel } from "@/lib/liquiditaet/rechnung";
+import { DOKUMENT_WERKZEUG, dateinameVon, dokumentVorschlag, istEigenerPfad } from "@/lib/hi/dokumente";
 
-export type VorschlagArt = "steuerposten" | "zahltermin" | "annahme" | "eintrag";
+export type VorschlagArt = "steuerposten" | "zahltermin" | "annahme" | "eintrag" | "dokument";
 export interface VorschlagKarte {
   id: string;
   titel: string;
@@ -58,6 +59,7 @@ export const SCHREIB_WERKZEUGE: Anthropic.Tool[] = [
         faellig_am: { type: "string", description: "Fälligkeit YYYY-MM-DD. Ist nur ein Monat bekannt, frage nach dem Tag oder nimm den 10." },
         schaetzung: { type: "boolean", description: "true, wenn der Betrag nur geschätzt ist (noch kein Bescheid)" },
         notiz: { type: "string" },
+        datei: { type: "string", description: "Optional: datei-Pfad eines angehängten Belegs (Bescheid, Zahlungsaufforderung …), der an den Posten gehängt wird" },
       },
       required: ["art", "jahr", "betrag", "faellig_am"],
     },
@@ -104,6 +106,7 @@ export const SCHREIB_WERKZEUGE: Anthropic.Tool[] = [
       required: ["art", "titel"],
     },
   },
+  DOKUMENT_WERKZEUG,
 ];
 
 export const istSchreibWerkzeug = (name: string) => SCHREIB_WERKZEUGE.some((w) => w.name === name);
@@ -164,9 +167,11 @@ export async function erstelleVorschlag(name: string, input: unknown, profilId: 
           faellig_am: datum,
           schaetzung: z.boolean().optional(),
           notiz: z.string().max(500).optional(),
+          datei: z.string().max(300).optional(),
         })
         .parse(input);
       const zeitraum = (i.zeitraum ?? String(i.jahr)).trim();
+      if (i.datei && !istEigenerPfad(i.datei.trim(), profilId ?? "")) throw new Error("Datei nicht gefunden — bitte den datei-Pfad aus der Anhang-Liste verwenden");
       const { data: vorhanden } = await sb
         .from("steuer_posten")
         .select("id, soll_betrag, faellig_am, ist_betrag")
@@ -180,6 +185,7 @@ export async function erstelleVorschlag(name: string, input: unknown, profilId: 
         `Fällig: ${de(i.faellig_am)}`,
         ...(vorhanden ? [`Bisher: ${eur(Number(vorhanden.soll_betrag))}${vorhanden.faellig_am ? `, fällig ${de(String(vorhanden.faellig_am))}` : ""}`] : []),
         ...(i.notiz ? [`Notiz: ${i.notiz}`] : []),
+        ...(i.datei ? [`Beleg anhängen: ${dateinameVon(i.datei.trim())}`] : []),
         "Erscheint danach in der Liquiditätsvorschau.",
         ...((i.art === "est_nachzahlung" || i.art === "gewst_nachzahlung") && i.richtung !== "erstattung"
           ? [`Wird auch unter „Erwartete Nachzahlungen ${i.jahr}“ (Liquidität) übernommen: ${i.art === "est_nachzahlung" ? "ESt" : "GewSt"} ${eur(i.betrag)}, fällig ${de(i.faellig_am)}.`]
@@ -246,6 +252,12 @@ export async function erstelleVorschlag(name: string, input: unknown, profilId: 
       titel = `${name} im Startbildschirm anlegen`;
       zeilen = [i.titel, ...(i.text ? [i.text.slice(0, 160)] : []), ...(i.faellig ? [`Fällig: ${de(i.faellig)}`] : [])];
       daten = i;
+      break;
+    }
+    case "vorschlag_dokument": {
+      const r = await dokumentVorschlag(sb, input, profilId ?? "");
+      art = "dokument";
+      ({ titel, zeilen, daten } = r);
       break;
     }
     default:

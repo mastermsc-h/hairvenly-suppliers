@@ -3,10 +3,23 @@
 import "./hi.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowUp, Maximize2, RotateCcw, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, FileText, Loader2, Maximize2, Paperclip, RotateCcw, Square, Trash2, X } from "lucide-react";
 import HiGehirn, { type HiZustand } from "./hi-gehirn";
 import HiMarkdown from "./hi-markdown";
-import { hiVorschlagAusfuehren, hiVorschlagVerwerfen } from "@/lib/actions/hi";
+import { hiUploadZiele, hiVorschlagAusfuehren, hiVorschlagVerwerfen } from "@/lib/actions/hi";
+import { createClient } from "@/lib/supabase/client";
+import { mimeVon, verkleinere } from "@/lib/z-bons/browser";
+
+/** Datei, die man Hi in den Chat zieht — wird sofort in den Eingang hochgeladen, geschickt mit der nächsten Frage. */
+interface Datei {
+  id: string;
+  name: string;
+  typ: string;
+  status: "laedt" | "ok" | "fehler";
+  pfad?: string;
+  fehler?: string;
+}
+const MAX_DATEIEN = 6;
 
 /** Etwas, das Hi eintragen möchte — gespeichert wird erst nach Klick. */
 interface Vorschlag {
@@ -21,6 +34,8 @@ interface Vorschlag {
 interface Anzeige {
   rolle: "du" | "hi";
   text: string;
+  /** Angehängte Dateien (nur Namen). */
+  dateien?: string[];
   /** Nur bei Fragen im schwebenden Hi: mit welchem Bezug gefragt wurde. */
   bezug?: Bezug;
   schritte?: string[];
@@ -163,6 +178,9 @@ export default function HiChat({
   const [gruendlich, setGruendlich] = useState(false);
   const [bezug, setBezug] = useState<Bezug>("seite");
   const [loeschMenue, setLoeschMenue] = useState(false);
+  const [dateien, setDateien] = useState<Datei[]>([]);
+  const [ziehen, setZiehen] = useState(false);
+  const dateiFeld = useRef<HTMLInputElement>(null);
   const abbruch = useRef<AbortController | null>(null);
   const listeRef = useRef<HTMLDivElement>(null);
   const feldRef = useRef<HTMLTextAreaElement>(null);
@@ -201,13 +219,42 @@ export default function HiChat({
     if (el) el.scrollTop = el.scrollHeight;
   }, [anzeige]);
 
+  /** Dateien annehmen: Fotos verkleinern, Upload-Ziele holen, direkt in den Eingang laden. */
+  const dateienHinzu = useCallback(async (liste: File[]) => {
+    const passend = liste.filter((f) => /^(application\/pdf|image\/)/.test(mimeVon(f))).slice(0, MAX_DATEIEN);
+    if (!passend.length) return;
+    const neu: Datei[] = passend.map((f) => ({ id: crypto.randomUUID(), name: f.name, typ: mimeVon(f), status: "laedt" }));
+    setDateien((d) => [...d, ...neu].slice(-MAX_DATEIEN));
+    const setze = (id: string, p: Partial<Datei>) => setDateien((d) => d.map((x) => (x.id === id ? { ...x, ...p } : x)));
+    try {
+      const fertig = await Promise.all(passend.map((f) => verkleinere(f)));
+      const z = await hiUploadZiele(fertig.map((f) => ({ name: f.name, type: mimeVon(f), size: f.size })));
+      if (!z.ok) {
+        neu.forEach((n) => setze(n.id, { status: "fehler", fehler: z.error }));
+        return;
+      }
+      const sb = createClient();
+      await Promise.all(
+        fertig.map(async (f, k) => {
+          const { error } = await sb.storage.from("hi-eingang").uploadToSignedUrl(z.ziele[k].pfad, z.ziele[k].token, f, { contentType: mimeVon(f) });
+          setze(neu[k].id, error ? { status: "fehler", fehler: error.message } : { status: "ok", pfad: z.ziele[k].pfad, name: f.name, typ: mimeVon(f) });
+        }),
+      );
+    } catch (e) {
+      neu.forEach((n) => setze(n.id, { status: "fehler", fehler: e instanceof Error ? e.message : "Upload fehlgeschlagen" }));
+    }
+  }, []);
+
   const fragen = useCallback(
     async (frage: string) => {
       frage = frage.trim();
-      if (!frage || zustand !== "ruhig") return;
+      const anh = dateien.filter((d) => d.status === "ok" && d.pfad);
+      if ((!frage && !anh.length) || zustand !== "ruhig" || dateien.some((d) => d.status === "laedt")) return;
+      if (!frage) frage = anh.length === 1 ? "Ordne dieses Dokument bitte zu." : "Ordne diese Dokumente bitte zu.";
       setEingabe("");
+      setDateien([]);
       const basis = kuerzen(verlauf);
-      const neu: Anzeige[] = [...anzeige, { rolle: "du", text: frage, ...(mitBezug ? { bezug } : {}) }, { rolle: "hi", text: "", schritte: [] }];
+      const neu: Anzeige[] = [...anzeige, { rolle: "du", text: frage, ...(anh.length ? { dateien: anh.map((d) => d.name) } : {}), ...(mitBezug ? { bezug } : {}) }, { rolle: "hi", text: "", schritte: [] }];
       setAnzeige(neu);
       setZustand("denkt");
       const ctrl = new AbortController();
@@ -215,7 +262,7 @@ export default function HiChat({
       const aendereLetzte = (f: (a: Anzeige) => Anzeige) => setAnzeige((alt) => [...alt.slice(0, -1), f(alt[alt.length - 1])]);
 
       try {
-        const res = await fetch("/api/hi", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ verlauf: basis, frage, modus: gruendlich ? "gruendlich" : "normal", seite: seitenKontext?.() ?? undefined, ...(mitBezug ? { bezug } : {}) }), signal: ctrl.signal });
+        const res = await fetch("/api/hi", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ verlauf: basis, frage, modus: gruendlich ? "gruendlich" : "normal", seite: seitenKontext?.() ?? undefined, ...(mitBezug ? { bezug } : {}), ...(anh.length ? { anhaenge: anh.map((d) => ({ pfad: d.pfad, name: d.name, typ: d.typ })) } : {}) }), signal: ctrl.signal });
         if (!res.ok || !res.body) throw new Error(res.status === 403 ? "Hi ist nur für Admins freigeschaltet." : `Hi ist gerade nicht erreichbar (${res.status}).`);
         // Abgelaufene Anmeldung: die Middleware leitet auf die Login-Seite um (HTML statt Antwort-Stream)
         if (!(res.headers.get("content-type") ?? "").includes("ndjson")) throw new Error("Bitte neu anmelden — die Sitzung ist abgelaufen.");
@@ -267,7 +314,7 @@ export default function HiChat({
         feldRef.current?.focus();
       }
     },
-    [anzeige, verlauf, zustand, gruendlich, seitenKontext, kAnzeige, kVerlauf, bezug, mitBezug],
+    [anzeige, verlauf, zustand, gruendlich, seitenKontext, kAnzeige, kVerlauf, bezug, mitBezug, dateien],
   );
 
   useEffect(() => {
@@ -317,7 +364,31 @@ export default function HiChat({
   const statusText = zustand === "denkt" ? "denkt nach" : zustand === "spricht" ? "antwortet" : "bereit";
 
   return (
-    <div className={`hi ${widget ? "hi-widget" : "hi-seite"} ${schwebe ? "hi-schwebe" : ""} ${leer ? "hi-leer" : ""}`} data-zustand={zustand}>
+    <div
+      className={`hi ${widget ? "hi-widget" : "hi-seite"} ${schwebe ? "hi-schwebe" : ""} ${leer ? "hi-leer" : ""}`}
+      data-zustand={zustand}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        if (!ziehen) setZiehen(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setZiehen(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setZiehen(false);
+        void dateienHinzu([...e.dataTransfer.files]);
+      }}
+    >
+      {ziehen && (
+        <div className="hi-ablegen" aria-hidden>
+          <Paperclip size={22} />
+          <span>Loslassen — Hi liest die Dateien und ordnet sie zu</span>
+          <small>Zahlungsnachweise, Rechnungen, Zoll- und Steuerbelege · PDF oder Foto</small>
+        </div>
+      )}
       {!widget && <div className="hi-hintergrund" aria-hidden />}
       <div className="hi-kopf">
         <div className="hi-gehirn-rahmen">
@@ -376,6 +447,13 @@ export default function HiChat({
             <div key={i} className="hi-du">
               {a.bezug === "allgemein" && <span className="hi-du-bezug">Allgemein</span>}
               {a.text}
+              {!!a.dateien?.length && (
+                <span className="hi-du-dateien">
+                  {a.dateien.map((n, j) => (
+                    <span key={j}><FileText size={12} /> {n}</span>
+                  ))}
+                </span>
+              )}
             </div>
           ) : (
             <div key={i} className={`hi-antwort ${a.fehler ? "hi-fehler" : ""}`}>
@@ -436,8 +514,39 @@ export default function HiChat({
           </button>
         </div>
       )}
+      {!!dateien.length && (
+        <div className="hi-dateien">
+          {dateien.map((d) => (
+            <span key={d.id} className="hi-datei" data-status={d.status} title={d.fehler ?? d.name}>
+              {d.status === "laedt" ? <Loader2 size={12} className="hi-dreht" /> : <FileText size={12} />}
+              <span className="hi-datei-name">{d.name}</span>
+              {d.status === "fehler" && <span className="hi-datei-fehler">{d.fehler}</span>}
+              <button type="button" onClick={() => setDateien((x) => x.filter((y) => y.id !== d.id))} aria-label={`${d.name} entfernen`}><X size={12} /></button>
+            </span>
+          ))}
+        </div>
+      )}
       <form className="hi-eingabe" onSubmit={(e) => { e.preventDefault(); fragen(eingabe); }}>
+        <input
+          ref={dateiFeld}
+          type="file"
+          multiple
+          accept="application/pdf,image/*"
+          hidden
+          onChange={(e) => {
+            const f = [...(e.target.files ?? [])];
+            e.target.value = "";
+            void dateienHinzu(f);
+          }}
+        />
+        <button type="button" className="hi-anhang" onClick={() => dateiFeld.current?.click()} title="Datei anhängen (oder in das Fenster ziehen / einfügen)" aria-label="Datei anhängen">
+          <Paperclip size={17} />
+        </button>
         <textarea
+          onPaste={(e) => {
+            const f = [...e.clipboardData.files];
+            if (f.length) { e.preventDefault(); void dateienHinzu(f); }
+          }}
           ref={feldRef}
           value={eingabe}
           rows={1}
@@ -448,7 +557,7 @@ export default function HiChat({
           }}
         />
         {zustand === "ruhig" ? (
-          <button type="submit" className="hi-senden" disabled={!eingabe.trim()} aria-label="Fragen"><ArrowUp size={18} /></button>
+          <button type="submit" className="hi-senden" disabled={(!eingabe.trim() && !dateien.some((d) => d.status === "ok")) || dateien.some((d) => d.status === "laedt")} aria-label="Fragen"><ArrowUp size={18} /></button>
         ) : (
           <button type="button" className="hi-senden hi-stop" onClick={() => abbruch.current?.abort()} aria-label="Stoppen"><Square size={14} /></button>
         )}
