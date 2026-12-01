@@ -213,9 +213,11 @@ function gruss(stunde: number) {
 }
 
 export default function CockpitGrid({
-  name, erlaubt, gespeichert, inhalte,
+  name, erlaubt, gespeichert, inhalte, warnung,
 }: {
   name: string;
+  /** Feste Warnung über den Fenstern (z. B. verdächtige Lieferantenzahlungen) */
+  warnung?: React.ReactNode;
   erlaubt: string[];
   gespeichert: CockpitLayout | null;
   inhalte: Record<string, React.ReactNode>;
@@ -426,6 +428,8 @@ export default function CockpitGrid({
           </div>
         </div>
       )}
+
+      {warnung}
 
       <div ref={containerRef}>
         {!mounted ? (

@@ -26,6 +26,7 @@ import { IgAnfragenWidget, WerbungWidget, InstagramWidget, TotesKapitalWidget, A
 import { ladeHalo } from "@/lib/marketing-extern";
 import MarketingWidget from "../marketing/marketing-widget";
 import { AktionenWidget, AufgabenWidget, IdeenWidget, MeilensteineWidget, NotizenWidget, PfeilerWidget, PhilosophieWidget } from "./widgets-eintraege";
+import ZahlungsWarnungen from "../zahlungs-warnungen";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Start · Hairvenly" };
@@ -107,6 +108,7 @@ export default async function StartPage() {
       erlaubt={erlaubt}
       gespeichert={gespeichert}
       inhalte={inhalte}
+      warnung={finanzen && profile.is_admin ? <ZahlungsWarnungen className="mb-4" /> : undefined}
     />
   );
 }
