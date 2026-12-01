@@ -3,6 +3,7 @@ import { type Locale } from "@/lib/i18n";
 import { fetchEustJahr, fetchFinanzJahr, fetchSalonUmsatzJahr, fetchShopifyUmsatzJahr, fetchStaffGehaelter, fetchStaffGehaltsVerlauf } from "@/lib/actions/finanzen";
 import { fetchSteuerPosten } from "@/lib/actions/steuer";
 import FinanceOverview from "./finance-overview";
+import ZahlungsWarnungen from "../../zahlungs-warnungen";
 
 export default async function FinanceOverviewPage() {
   const profile = await requireFeature("finances");
@@ -24,6 +25,8 @@ export default async function FinanceOverviewPage() {
   ]);
 
   return (
+    <>
+    {profile.is_admin && <ZahlungsWarnungen className="max-w-5xl mx-auto px-4 md:px-8 pt-4 md:pt-8 -mb-2 md:-mb-4" />}
     <FinanceOverview
       locale={locale}
       initialJahr={jahr}
@@ -36,5 +39,6 @@ export default async function FinanceOverviewPage() {
       staffVerlauf={staffVerlauf}
       initialEust={eust}
     />
+    </>
   );
 }

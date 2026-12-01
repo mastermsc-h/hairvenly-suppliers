@@ -73,3 +73,38 @@ textarea::placeholder {
 .scroll-always::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 8px; }
 .scroll-always::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 8px; border: 2px solid #f1f5f9; }
 .scroll-always::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+/* Warn-Widget Lieferantenzahlungen (zahlungs-warn-widget.tsx) */
+@property --zw-winkel {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+@keyframes zw-rand {
+  to { --zw-winkel: 360deg; }
+}
+.zw-rand {
+  background: conic-gradient(from var(--zw-winkel), #ef4444, #f97316, #facc15, #f97316, #ef4444);
+  animation: zw-rand 3.5s linear infinite;
+}
+@keyframes zw-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.35); }
+  50%      { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+}
+.zw-glow { animation: zw-glow 2.2s ease-in-out infinite; }
+@keyframes zw-wackeln {
+  0%, 70%, 100% { transform: rotate(0deg); }
+  75% { transform: rotate(-14deg); }
+  80% { transform: rotate(12deg); }
+  85% { transform: rotate(-9deg); }
+  90% { transform: rotate(6deg); }
+}
+.zw-wackeln { animation: zw-wackeln 2.6s ease-in-out infinite; transform-origin: 50% 20%; }
+@keyframes zw-einblenden {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.zw-einblenden { animation: zw-einblenden 0.4s ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .zw-rand, .zw-glow, .zw-wackeln, .zw-einblenden { animation: none; }
+}

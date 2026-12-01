@@ -8,6 +8,7 @@
  * Jeder Kontoumsatz wird genau einmal verarbeitet (bank_transactions.lieferant_zahlung).
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { pruefeZahlungen, type ZpTx } from "./zahlungs-pruefung";
 
 export interface LzTx {
   id: string;
@@ -180,6 +181,21 @@ export async function lieferantenZahlungenAbgleichen(sb: SupabaseClient, opts: {
   if (!txs?.length) return res;
 
   const { data: sups } = await sb.from("suppliers").select("id, name");
+  // Verdächtige Überweisungen (Rechnung schon bezahlt, Teil doppelt …) nie automatisch buchen —
+  // sie landen als "unklar" im Warn-Widget. Fehler hier blockieren nichts (dann ohne Prüfung wie bisher).
+  const verdaechtig = new Map<string, string>();
+  try {
+    const { data: alle } = await sb
+      .from("bank_transactions")
+      .select("id, booking_date, amount, counterparty_name, purpose")
+      .lt("amount", 0)
+      .or("counterparty_name.ilike.%juancheng%,counterparty_name.ilike.%yw beauty%,counterparty_name.ilike.%ywbeauty%");
+    for (const w of pruefeZahlungen((alle ?? []).map((t) => ({ ...t, booking_date: String(t.booking_date).slice(0, 10), amount: Number(t.amount) }) as ZpTx))) {
+      verdaechtig.set(w.txId, w.titel);
+    }
+  } catch {
+    /* Prüfung optional */
+  }
   for (const tx of txs as Array<LzTx & { amount: number }>) {
     const l = lieferantVon(tx.counterparty_name);
     if (!l) continue;
@@ -189,12 +205,15 @@ export async function lieferantenZahlungenAbgleichen(sb: SupabaseClient, opts: {
       sb.from("orders_with_totals").select("id, label, status, order_date, remaining_balance").in("supplier_id", supIds),
       sb.from("payments").select("order_id, paid_at, amount, orders!inner(supplier_id)").in("orders.supplier_id", supIds),
     ]);
-    const e = entscheide(
+    let e = entscheide(
       { ...tx, booking_date: String(tx.booking_date).slice(0, 10) },
       l,
       ((orders ?? []) as LzOrder[]).map((o) => ({ ...o, remaining_balance: Number(o.remaining_balance) })),
       (pays ?? []) as unknown as LzPayment[],
     );
+    if (e.art === "buchen" && verdaechtig.has(tx.id)) {
+      e = { art: "unklar", usd: e.usd, rechnung: e.rechnung, grund: `verdächtig: ${verdaechtig.get(tx.id)}` };
+    }
     if (opts.dryRun) {
       if (e.art === "buchen") res.gebucht.push({ label: e.label, usd: e.usd, datum: tx.booking_date, rechnung: e.rechnung });
       else if (e.art === "vorhanden") res.vorhanden++;
