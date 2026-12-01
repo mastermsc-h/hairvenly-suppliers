@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { Fragment, useEffect, useMemo, useState, useTransition } from "react";
 import { t, type Locale } from "@/lib/i18n";
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, Pencil, Plus, RefreshCw, Trash2, Users } from "lucide-react";
 import type { EustMonat, FinanzInput, FinanzMitarbeiter, FinanzMonatsdaten, MitarbeiterGehaltsVerlauf, SalonUmsatzMonat, ShopifyUmsatzMonat, SteuerArt, SteuerPosten } from "@/lib/types";
@@ -412,6 +412,7 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
           lstJahr={lstJahr}
           eustJahr={eustJahr}
           tax={yrTax}
+          posten={jahrPosten}
           hebesatz={lastRecorded.gewstHebesatz}
           freibetrag={lastRecorded.gewstFreibetrag}
           recordedCount={recorded.length}
@@ -1078,6 +1079,7 @@ function YearView({
   lstJahr,
   eustJahr,
   tax,
+  posten,
   hebesatz,
   freibetrag,
   recordedCount,
@@ -1091,11 +1093,13 @@ function YearView({
   lstJahr: number;
   eustJahr: number;
   tax: ReturnType<typeof taxChain>;
+  posten: SteuerPosten[];
   hebesatz: number;
   freibetrag: number;
   recordedCount: number;
   onOpenMonth: (m: number) => void;
 }) {
+  const aufteilung = steuerAufteilung(locale, jahr, months, posten, tax);
   return (
     <div className="space-y-6">
       {/* Steuern Jahr: zu zahlen / bezahlt / offen */}
@@ -1104,6 +1108,7 @@ function YearView({
         berechnet={sums.yrUst + tax.steuerGesamt}
         bezahlt={istJahr}
         recordedCount={recordedCount}
+        aufteilung={aufteilung}
       />
 
       {/* KPI-Kacheln Jahr */}
@@ -1516,18 +1521,104 @@ function RuecklageBox({
   );
 }
 
+// ---- „Noch offen“ aufschlüsseln: je Steuerart berechnet / bezahlt / offen + woraus der offene Betrag besteht ----
+type AufteilungZeile = { label: string; betrag: number; hinweis?: string };
+type AufteilungArt = { key: string; label: string; berechnet: number; bezahlt: number; offen: number; zeilen: AufteilungZeile[] };
+
+function steuerAufteilung(
+  locale: Locale,
+  jahr: number,
+  months: Array<{ monat: number; calc: ReturnType<typeof compute> | null }>,
+  posten: SteuerPosten[],
+  tax: ReturnType<typeof taxChain>
+): AufteilungArt[] {
+  const signed = (p: SteuerPosten) => (p.richtung === "erstattung" ? -1 : 1) * (Number(p.ist_betrag) || 0);
+  const istBezahlt = (p: SteuerPosten) => (Number(p.ist_betrag) || 0) > 0 || !!p.bezahlt_am;
+  const bezahltVon = (arts: SteuerArt[]) => posten.filter((p) => arts.includes(p.art)).reduce((s, p) => s + signed(p), 0);
+  const faellig = (iso: string | null | undefined) => (iso ? `fällig ${fmtDate(iso)}` : undefined);
+  const recorded = months.filter((r) => r.calc);
+  const fehlend = 12 - recorded.length;
+  const nochNichtErfasst = fehlend > 0 ? ` — ${fehlend === 1 ? "1 Monat fehlt" : `${fehlend} Monate fehlen`} noch` : "";
+
+  // Umsatzsteuer: berechnete Zahllast der erfassten Monate gegen Voranmeldungen + Nachmeldungen
+  const ustBerechnet = recorded.reduce((s, r) => s + r.calc!.ustZahllast, 0);
+  const ustBezahlt = bezahltVon(["ust_va", "ust_nachzahlung"]);
+  const ustZeilen: AufteilungZeile[] = [];
+  for (const r of recorded) {
+    const zeitraum = `${jahr}-${String(r.monat).padStart(2, "0")}`;
+    const p = posten.find((x) => x.art === "ust_va" && x.zeitraum === zeitraum);
+    if (p && istBezahlt(p)) continue;
+    const fallback = new Date(Date.UTC(jahr, r.monat + 1, 10)).toISOString().slice(0, 10); // 10. des übernächsten Monats
+    ustZeilen.push({
+      label: `Voranmeldung ${monthName(locale, r.monat)} — noch nicht abgerechnet`,
+      betrag: r.calc!.ustZahllast,
+      hinweis: faellig(p?.faellig_am ?? fallback),
+    });
+  }
+  for (const p of posten.filter((x) => x.art === "ust_nachzahlung" && !istBezahlt(x))) {
+    ustZeilen.push({
+      label: `Nachmeldung ${p.zeitraum}`,
+      betrag: (p.richtung === "erstattung" ? -1 : 1) * (Number(p.soll_betrag) || 0),
+      hinweis: [faellig(p.faellig_am), p.soll_schaetzung ? "Betrag geschätzt" : null].filter(Boolean).join(" · ") || undefined,
+    });
+  }
+  const ustRest = ustBerechnet - ustBezahlt - ustZeilen.reduce((s, z) => s + z.betrag, 0);
+  if (Math.abs(ustRest) >= 1) {
+    ustZeilen.push({
+      label: ustRest > 0 ? "Rechnung höher als die abgerechneten Voranmeldungen" : "Finanzamt hat mehr bekommen als gerechnet",
+      betrag: ustRest,
+      hinweis: "Differenz in den schon abgerechneten Monaten (Rechnung ↔ Voranmeldung, z. B. EUSt-Zuordnung, Auslandsumsätze)",
+    });
+  }
+
+  // ESt / GewSt: Jahressteuer auf den Gewinn der erfassten Monate gegen die Vorauszahlungen
+  const ertragsteuer = (art: "est" | "gewst", label: string, berechnet: number): AufteilungArt => {
+    const vz = posten.filter((p) => p.art === `${art}_vz`);
+    const bezahlt = bezahltVon([`${art}_vz`, `${art}_nachzahlung`] as SteuerArt[]);
+    const letzteVz = [...vz].filter(istBezahlt).sort((a, b) => (a.bezahlt_am ?? "").localeCompare(b.bezahlt_am ?? "")).pop();
+    const zeilen: AufteilungZeile[] = [];
+    for (const p of vz.filter((x) => !istBezahlt(x))) {
+      const betrag = (Number(p.soll_betrag) || 0) > 0 ? Number(p.soll_betrag) : Number(letzteVz?.ist_betrag) || 0;
+      if (betrag > 0) zeilen.push({ label: `Vorauszahlung ${p.zeitraum}`, betrag, hinweis: faellig(p.faellig_am) });
+    }
+    const rest = berechnet - bezahlt - zeilen.reduce((s, z) => s + z.betrag, 0);
+    if (Math.abs(rest) >= 1) {
+      zeilen.push({
+        label: rest > 0 ? `Nachzahlung mit dem Steuerbescheid ${jahr}` : `Erstattung mit dem Steuerbescheid ${jahr}`,
+        betrag: rest,
+        hinweis: `kommt nach der Steuererklärung, meist im Folgejahr${nochNichtErfasst}`,
+      });
+    }
+    return { key: art, label, berechnet, bezahlt, offen: berechnet - bezahlt, zeilen };
+  };
+
+  const arten: AufteilungArt[] = [
+    { key: "ust", label: "Umsatzsteuer", berechnet: ustBerechnet, bezahlt: ustBezahlt, offen: ustBerechnet - ustBezahlt, zeilen: ustZeilen },
+    ertragsteuer("est", "Einkommensteuer inkl. Soli", tax.estGesamt),
+    ertragsteuer("gewst", "Gewerbesteuer", tax.gewstJahr),
+  ];
+  const sonstige = bezahltVon(["sonstige"]);
+  if (Math.abs(sonstige) >= 1) {
+    arten.push({ key: "sonstige", label: "Sonstige Steuern", berechnet: 0, bezahlt: sonstige, offen: -sonstige, zeilen: [] });
+  }
+  return arten;
+}
+
 function JahresSteuerBox({
   jahr,
   berechnet,
   bezahlt,
   recordedCount,
+  aufteilung,
 }: {
   jahr: number;
   berechnet: number;
   bezahlt: number;
   recordedCount: number;
+  aufteilung: AufteilungArt[];
 }) {
   const offen = berechnet - bezahlt;
+  const signedFmt = (n: number) => (n < 0 ? `−${fmt(Math.abs(n))}` : fmt(n));
   return (
     <div className="rounded-2xl border-2 border-red-300 bg-red-50 shadow-sm px-4 md:px-6 py-4">
       <div className="flex items-center gap-3 mb-3">
@@ -1557,6 +1648,54 @@ function JahresSteuerBox({
           </div>
           <div className={`text-2xl font-bold tabular-nums ${offen >= 0 ? "text-red-800" : "text-blue-700"}`}>{fmt(Math.abs(offen))}</div>
         </div>
+      </div>
+
+      {/* Aufschlüsselung: je Steuerart, darunter woraus der offene Betrag besteht */}
+      <div className="mt-4 overflow-x-auto rounded-xl bg-white/80">
+        <table className="w-full min-w-[560px] text-sm">
+          <thead>
+            <tr className="border-b border-red-100 text-xs uppercase tracking-wide text-neutral-500">
+              <th className="px-3 py-2 text-left font-medium">Steuer</th>
+              <th className="px-3 py-2 text-right font-medium whitespace-nowrap">Zu zahlen</th>
+              <th className="px-3 py-2 text-right font-medium whitespace-nowrap">Bezahlt</th>
+              <th className="px-3 py-2 text-right font-semibold text-red-700 whitespace-nowrap">Noch offen</th>
+            </tr>
+          </thead>
+          <tbody>
+            {aufteilung.map((a) => (
+              <Fragment key={a.key}>
+                <tr className="border-t border-red-100">
+                  <td className="px-3 pt-2.5 pb-1 font-semibold text-neutral-900">{a.label}</td>
+                  <td className="px-3 pt-2.5 pb-1 text-right tabular-nums whitespace-nowrap">{signedFmt(a.berechnet)}</td>
+                  <td className="px-3 pt-2.5 pb-1 text-right tabular-nums whitespace-nowrap text-emerald-700">{signedFmt(a.bezahlt)}</td>
+                  <td className={`px-3 pt-2.5 pb-1 text-right font-bold tabular-nums whitespace-nowrap ${a.offen >= 0 ? "text-red-800" : "text-blue-700"}`}>
+                    {signedFmt(a.offen)}
+                  </td>
+                </tr>
+                {a.zeilen.map((z, i) => (
+                  <tr key={i} className="text-xs text-neutral-600">
+                    <td className="py-1 pl-6 pr-3" colSpan={3}>
+                      <span className="text-neutral-400">└ </span>
+                      {z.label}
+                      {z.hinweis && <span className="ml-1.5 text-neutral-400">· {z.hinweis}</span>}
+                    </td>
+                    <td className={`px-3 py-1 text-right tabular-nums whitespace-nowrap ${z.betrag >= 0 ? "text-neutral-700" : "text-blue-700"}`}>{signedFmt(z.betrag)}</td>
+                  </tr>
+                ))}
+              </Fragment>
+            ))}
+            <tr className="border-t-2 border-red-200 font-bold">
+              <td className="px-3 py-2">Summe</td>
+              <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">{signedFmt(berechnet)}</td>
+              <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap text-emerald-700">{signedFmt(bezahlt)}</td>
+              <td className={`px-3 py-2 text-right tabular-nums whitespace-nowrap ${offen >= 0 ? "text-red-800" : "text-blue-700"}`}>{signedFmt(offen)}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p className="px-3 pb-2 pt-1 text-xs text-neutral-500">
+          Negative Beträge (blau) = zurück vom Finanzamt bzw. zu viel gezahlt. Einkommen- und Gewerbesteuer sind auf den Gewinn
+          der erfassten Monate gerechnet (ledig, ohne Sonderausgaben — eher Obergrenze).
+        </p>
       </div>
     </div>
   );
