@@ -14,6 +14,7 @@ import { saveLiquiditaetEinstellungen, setZahlTermin } from "./liquiditaet";
 import { erstelleEintrag } from "./cockpit";
 import { randomUUID } from "node:crypto";
 import { EINGANG, dokumentAusfuehren, steuerBelegAnhaengen } from "@/lib/hi/dokumente";
+import { krankmeldungAusfuehren } from "@/lib/hi/krankmeldung";
 
 type Ergebnis = { ok: boolean; text: string };
 const MAX_ALTER_MS = 24 * 3600 * 1000;
@@ -111,6 +112,8 @@ export async function hiVorschlagAusfuehren(id: string): Promise<Ergebnis> {
       const r = await erstelleEintrag({ art: d.art as "notiz" | "idee" | "aufgabe" | "meilenstein", titel: d.titel as string, text: (d.text as string) ?? "", daten: d.faellig ? { faellig: d.faellig as string } : {} });
       if (!r.ok) throw new Error(r.error ?? "Eintrag nicht gespeichert");
       revalidatePath("/start");
+    } else if (v.art === "krankmeldung") {
+      text = await krankmeldungAusfuehren(sb, d);
     } else if (v.art === "dokument") {
       text = await dokumentAusfuehren(sb, d, g.profilId);
       revalidatePath(`/orders/${String(d.orderId)}`);
@@ -118,7 +121,7 @@ export async function hiVorschlagAusfuehren(id: string): Promise<Ergebnis> {
     } else {
       throw new Error("Unbekannte Art");
     }
-    if (v.art !== "eintrag" && v.art !== "dokument") {
+    if (v.art !== "eintrag" && v.art !== "dokument" && v.art !== "krankmeldung") {
       const nachher = await tiefpunkt();
       if (nachher) text = `Eingetragen. Tiefpunkt jetzt ${nachher}${d.tiefpunktVorher ? ` (vorher ${d.tiefpunktVorher})` : ""}.`;
     }

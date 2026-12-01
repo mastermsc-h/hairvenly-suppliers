@@ -10,8 +10,9 @@ import { createServiceClient } from "@/lib/supabase/server";
 import { ladeEinstellungen, ladePrognose, ladeRatenDaten, ladeRohdaten } from "@/lib/liquiditaet/daten";
 import { prognose, rateSchluessel } from "@/lib/liquiditaet/rechnung";
 import { DOKUMENT_WERKZEUG, dateinameVon, dokumentVorschlag, istEigenerPfad } from "@/lib/hi/dokumente";
+import { KRANKMELDUNG_WERKZEUG, krankmeldungVorschlag } from "@/lib/hi/krankmeldung";
 
-export type VorschlagArt = "steuerposten" | "zahltermin" | "annahme" | "eintrag" | "dokument";
+export type VorschlagArt = "steuerposten" | "zahltermin" | "annahme" | "eintrag" | "dokument" | "krankmeldung";
 export interface VorschlagKarte {
   id: string;
   titel: string;
@@ -107,6 +108,7 @@ export const SCHREIB_WERKZEUGE: Anthropic.Tool[] = [
     },
   },
   DOKUMENT_WERKZEUG,
+  KRANKMELDUNG_WERKZEUG,
 ];
 
 export const istSchreibWerkzeug = (name: string) => SCHREIB_WERKZEUGE.some((w) => w.name === name);
@@ -257,6 +259,12 @@ export async function erstelleVorschlag(name: string, input: unknown, profilId: 
     case "vorschlag_dokument": {
       const r = await dokumentVorschlag(sb, input, profilId ?? "");
       art = "dokument";
+      ({ titel, zeilen, daten } = r);
+      break;
+    }
+    case "vorschlag_krankmeldung": {
+      const r = await krankmeldungVorschlag(sb, input, profilId ?? "");
+      art = "krankmeldung";
       ({ titel, zeilen, daten } = r);
       break;
     }

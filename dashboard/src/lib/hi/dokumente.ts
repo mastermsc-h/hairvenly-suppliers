@@ -138,7 +138,7 @@ function lieferantAus(name: string | undefined, nr: string | undefined): LzLiefe
   return null;
 }
 
-async function dateiVorhanden(sb: SupabaseClient, pfad: string): Promise<boolean> {
+export async function dateiVorhanden(sb: SupabaseClient, pfad: string): Promise<boolean> {
   const [ordner, name] = pfad.split("/");
   const { data } = await sb.storage.from(EINGANG).list(ordner, { search: name, limit: 5 });
   return !!data?.some((f) => f.name === name);
@@ -271,7 +271,7 @@ export async function kopiereAusEingang(sb: SupabaseClient, von: string, bucket:
   if (upErr) throw new Error(`Ablage fehlgeschlagen: ${upErr.message}`);
 }
 
-const sicher = (name: string) => name.replace(/[^\w.\-]+/g, "_").slice(-100) || "datei";
+export const sicher = (name: string) => name.replace(/[^\w.\-]+/g, "_").slice(-100) || "datei";
 
 /** Führt einen bestätigten Dokument-Vorschlag aus. Wiederholbar: nichts wird doppelt angelegt. */
 export async function dokumentAusfuehren(sb: SupabaseClient, d: Record<string, unknown>, profilId: string | null): Promise<string> {
