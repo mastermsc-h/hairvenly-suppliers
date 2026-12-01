@@ -1338,12 +1338,16 @@ function SzenarioLeiste({
             const name = q === "glatt" ? "Glatt (Amanda)" : "Wellig (Ebru)";
             const reichweite = b.verbrauchKgMonat > 0 ? b.verkaufbarKg / b.verbrauchKgMonat : 0;
             const kgVorUmstieg = b.mengen.filter((m) => !b.umstieg || m.datum < b.umstieg).reduce((s2, m) => s2 + m.kg, 0);
+            const nVorUmstieg = b.mengen.filter((m) => !b.umstieg || m.datum < b.umstieg).length;
             return (
               <div key={q}>
                 <b className="text-neutral-800">{name}:</b> verkaufbar {Math.round(b.verkaufbarKg)} kg (Lager {Math.round(b.lagerKg)} + unterwegs {Math.round(b.unterwegsKg)} − Ladenhüter {Math.round(b.ladenhueterKg)})
                 {" "}= {reichweite.toLocaleString("de-DE", { maximumFractionDigits: 1 })} Monate bei {b.verbrauchKgMonat.toLocaleString("de-DE", { maximumFractionDigits: 1 })} kg Verbrauch/Monat.{" "}
                 {b.umstieg ? (
-                  <>Bis {kurzDatum(b.umstieg)} nur Mindestbedarf ({Math.round(kgVorUmstieg)} kg), <b className="text-neutral-800">ab Bestellung {kurzDatum(b.umstieg)} wieder voll</b> (Ziel {Math.round(b.zielKg)} kg Bestand).</>
+                  <>
+                    Bis {kurzDatum(b.umstieg)} nur Mindestbedarf: {b.mindestKgMonat.toLocaleString("de-DE", { maximumFractionDigits: 1 })} kg/Monat ({nVorUmstieg} Bestellungen, zusammen {Math.round(kgVorUmstieg)} kg).{" "}
+                    <b className="text-neutral-800">Ab der Bestellung am {kurzDatum(b.umstieg)} wieder nach Verbrauch</b> ({b.verbrauchKgMonat.toLocaleString("de-DE", { maximumFractionDigits: 1 })} kg/Monat), dann ist der Bestand auf {Math.round(b.zielKg)} kg (= {sz.zielMonate} Monate Verbrauch) abgebaut.
+                  </>
                 ) : (
                   <>Im ganzen Zeitraum reicht der Mindestbedarf — Bestand bleibt über dem Ziel ({Math.round(b.zielKg)} kg).</>
                 )}
