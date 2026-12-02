@@ -1453,6 +1453,49 @@ export async function deletePackPhoto(
  * Eine aktuelle Notiz je Bestellnummer; leer speichern = Notiz löschen.
  * Gilt auch für Bestellungen ohne Pack-Session (daher eigene Tabelle).
  */
+export type PackOrderFlag = "blocked" | "ready";
+
+/**
+ * Notiz UND Flag wohnen in derselben Zeile (pack_order_notes). Beide werden
+ * unabhängig gesetzt — deshalb read-modify-write: den jeweils anderen Wert aus
+ * der bestehenden Zeile übernehmen, statt ihn beim Upsert zu überschreiben
+ * (PostgREST-Upsert nullt nicht übergebene Spalten!). Zeile wird gelöscht,
+ * sobald weder Notiz noch Flag gesetzt sind.
+ */
+async function writePackOrderNoteRow(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  orderName: string,
+  profileId: string,
+  patch: { note?: string | null; flag?: PackOrderFlag | null },
+): Promise<{ error?: string; note: string | null; flag: PackOrderFlag | null; updatedAt: string | null }> {
+  const { data: existing, error: readErr } = await supabase
+    .from("pack_order_notes")
+    .select("note, flag")
+    .eq("order_name", orderName)
+    .maybeSingle();
+  if (readErr) return { error: readErr.message, note: null, flag: null, updatedAt: null };
+
+  const noteRaw = patch.note !== undefined ? patch.note : (existing?.note ?? null);
+  const note = noteRaw && noteRaw.trim() ? noteRaw.trim() : null;
+  const flag = ((patch.flag !== undefined ? patch.flag : existing?.flag) ?? null) as PackOrderFlag | null;
+
+  if (!note && !flag) {
+    const { error } = await supabase.from("pack_order_notes").delete().eq("order_name", orderName);
+    if (error) return { error: error.message, note: null, flag: null, updatedAt: null };
+    return { note: null, flag: null, updatedAt: null };
+  }
+
+  const updatedAt = new Date().toISOString();
+  const { error } = await supabase
+    .from("pack_order_notes")
+    .upsert(
+      { order_name: orderName, note, flag, updated_by: profileId, updated_at: updatedAt },
+      { onConflict: "order_name" },
+    );
+  if (error) return { error: error.message, note: null, flag: null, updatedAt: null };
+  return { note, flag, updatedAt };
+}
+
 export async function savePackOrderNote(
   orderName: string,
   note: string,
@@ -1460,6 +1503,7 @@ export async function savePackOrderNote(
   success: boolean;
   error?: string;
   note: string | null;
+  flag?: PackOrderFlag | null;
   updatedAt?: string;
   updatedByName?: string | null;
 }> {
@@ -1473,28 +1517,53 @@ export async function savePackOrderNote(
   if (trimmed.length > 500) return { success: false, error: "Notiz zu lang (max. 500 Zeichen)", note: null };
 
   const supabase = await createClient();
-
-  if (!trimmed) {
-    const { error } = await supabase.from("pack_order_notes").delete().eq("order_name", clean);
-    if (error) return { success: false, error: error.message, note: null };
-    revalidatePath("/pack");
-    return { success: true, note: null };
-  }
-
-  const updatedAt = new Date().toISOString();
-  const { error } = await supabase
-    .from("pack_order_notes")
-    .upsert(
-      { order_name: clean, note: trimmed, updated_by: profile.id, updated_at: updatedAt },
-      { onConflict: "order_name" },
-    );
-  if (error) return { success: false, error: error.message, note: null };
+  const res = await writePackOrderNoteRow(supabase, clean, profile.id, { note: trimmed });
+  if (res.error) return { success: false, error: res.error, note: null };
 
   revalidatePath("/pack");
   return {
     success: true,
-    note: trimmed,
-    updatedAt,
+    note: res.note,
+    flag: res.flag,
+    updatedAt: res.updatedAt ?? undefined,
+    updatedByName: profile.display_name || profile.username || null,
+  };
+}
+
+/**
+ * Setzt (oder löscht mit null) das Freigabe-/Problem-Flag einer Bestellung.
+ * blocked = Ware fehlt/in Klärung, ready = geklärt → erneut drucken.
+ */
+export async function setPackOrderFlag(
+  orderName: string,
+  flag: PackOrderFlag | null,
+): Promise<{
+  success: boolean;
+  error?: string;
+  note?: string | null;
+  flag: PackOrderFlag | null;
+  updatedAt?: string;
+  updatedByName?: string | null;
+}> {
+  const profile = await requireProfile();
+  if (!hasFeature(profile, "shipping")) return { success: false, error: "Forbidden", flag: null };
+
+  const clean = orderName.startsWith("#") ? orderName : `#${orderName}`;
+  if (!/^#[A-Za-z0-9-]{2,30}$/.test(clean)) return { success: false, error: "Ungültige Bestellnummer", flag: null };
+  if (flag !== null && flag !== "blocked" && flag !== "ready") {
+    return { success: false, error: "Ungültiger Status", flag: null };
+  }
+
+  const supabase = await createClient();
+  const res = await writePackOrderNoteRow(supabase, clean, profile.id, { flag });
+  if (res.error) return { success: false, error: res.error, flag: null };
+
+  revalidatePath("/pack");
+  return {
+    success: true,
+    note: res.note,
+    flag: res.flag,
+    updatedAt: res.updatedAt ?? undefined,
     updatedByName: profile.display_name || profile.username || null,
   };
 }

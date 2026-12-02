@@ -1344,6 +1344,7 @@ interface PackOrderNode {
         title: string;
         quantity: number;
         currentQuantity?: number;
+        unfulfilledQuantity?: number; // noch NICHT versendete Menge (für Teil-Ausführung)
         image: { url: string } | null;
         variant: {
           id: string;
@@ -1387,6 +1388,7 @@ const PACK_ORDER_FIELDS_SLIM = `
       title
       quantity
       currentQuantity
+      unfulfilledQuantity
       image { url }
       variant {
         id
@@ -1435,16 +1437,24 @@ const PACK_ORDER_FIELDS = `
   packQrMetafield: metafield(namespace: "custom", key: "pack_qr_svg") { value }
 `;
 
-function mapPackOrder(node: PackOrderNode): PackOrder {
+function mapPackOrder(node: PackOrderNode, opts: { onlyUnfulfilled?: boolean } = {}): PackOrder {
   const numericId = node.id.split("/").pop() ?? node.id;
   const numberClean = node.name.replace(/^#/, "");
 
+  // Mengenbasis pro Position:
+  //  - Standard: currentQuantity (Bestellmenge minus refunded/removed).
+  //  - onlyUnfulfilled (Teil-Ausführung): unfulfilledQuantity = noch NICHT
+  //    versendete Menge → bereits versandte Artikel fliegen raus, nur die
+  //    "nachzusendenden" Positionen bleiben.
+  const qtyOf = (n: PackOrderNode["lineItems"]["edges"][number]["node"]) =>
+    opts.onlyUnfulfilled
+      ? n.unfulfilledQuantity ?? n.currentQuantity ?? n.quantity
+      : n.currentQuantity ?? n.quantity;
+
   const lineItems: PackOrderLineItem[] = node.lineItems.edges
-    // Zurückgegebene/erstattete/entfernte Positionen ausschließen: currentQuantity
-    // (Bestellmenge minus refunded/removed) statt quantity (Ursprungsmenge).
     // currentQuantity === 0 → gehört nicht mehr in den Karton. Fallback auf
     // quantity, falls das Feld mal fehlt (defensive).
-    .filter((e) => (e.node.currentQuantity ?? e.node.quantity) > 0)
+    .filter((e) => qtyOf(e.node) > 0)
     .map((e) => {
       const v = e.node.variant;
       const imageUrl =
@@ -1452,7 +1462,7 @@ function mapPackOrder(node: PackOrderNode): PackOrder {
       return {
         title: e.node.title,
         variantTitle: v?.title ?? null,
-        quantity: e.node.currentQuantity ?? e.node.quantity,
+        quantity: qtyOf(e.node),
         barcode: v?.barcode ?? null,
         variantId: v?.id ?? null,
         inventoryItemId: v?.inventoryItem?.id ?? null,
@@ -1557,6 +1567,52 @@ export async function fetchUnfulfilledPaidOrders(maxTotal = 5000): Promise<PackO
       if (e.node.cancelledAt) continue;
       const mapped = mapPackOrder(e.node);
       if (mapped.lineItems.length > 0) out.push(mapped);
+    }
+
+    if (out.length >= maxTotal) break;
+    if (!res.data?.orders.pageInfo.hasNextPage) break;
+    cursor = res.data.orders.pageInfo.endCursor;
+  }
+
+  return out;
+}
+
+/**
+ * Fetch TEILWEISE ausgeführte, bezahlte Bestellungen (fulfillment_status:partial).
+ * Diese fallen aus fetchUnfulfilledPaidOrders raus (dort nur :unfulfilled), obwohl
+ * noch Artikel zu versenden sind — z.B. wenn eine Position fehlte, der Rest aber
+ * schon raus ist. Es werden NUR die noch offenen (unfulfilledQuantity > 0)
+ * Positionen zurückgegeben; bereits versandte Artikel sind rausgefiltert.
+ * Bestellungen ohne offene Position (alles versandt/erstattet) fallen weg.
+ */
+export async function fetchPartiallyFulfilledPaidOrders(maxTotal = 1000): Promise<PackOrder[]> {
+  const query = `
+    query packPartial($q: String!, $first: Int!, $after: String) {
+      orders(first: $first, query: $q, sortKey: CREATED_AT, reverse: false, after: $after) {
+        edges { cursor node { ${PACK_ORDER_FIELDS_SLIM} } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  `;
+  const q = `status:open AND financial_status:paid AND fulfillment_status:partial`;
+  const PAGE = 100;
+  const maxPages = Math.ceil(maxTotal / PAGE) + 1;
+  const out: PackOrder[] = [];
+  let cursor: string | null = null;
+
+  for (let page = 0; page < maxPages; page++) {
+    const res: GraphQLResponse<{
+      orders: {
+        edges: { node: PackOrderNode }[];
+        pageInfo: { hasNextPage: boolean; endCursor: string };
+      };
+    }> = await shopifyGraphQL(query, { q, first: PAGE, after: cursor });
+
+    const edges = res.data?.orders.edges ?? [];
+    for (const e of edges) {
+      if (e.node.cancelledAt) continue;
+      const mapped = mapPackOrder(e.node, { onlyUnfulfilled: true });
+      if (mapped.lineItems.length > 0) out.push(mapped); // nur mit offener Position
     }
 
     if (out.length >= maxTotal) break;
@@ -1990,6 +2046,7 @@ export interface PrintAllOrder {
 interface PrintAllNode {
   name: string;
   createdAt: string;
+  displayFulfillmentStatus?: string;
   subtotalPriceSet: { shopMoney: { amount: string; currencyCode: string } } | null;
   currentSubtotalPriceSet: { shopMoney: { amount: string; currencyCode: string } } | null;
   totalDiscountsSet: { shopMoney: { amount: string; currencyCode: string } } | null;
@@ -2004,6 +2061,7 @@ interface PrintAllNode {
         title: string;
         quantity: number;
         currentQuantity?: number;
+        unfulfilledQuantity?: number;
         discountedUnitPriceSet: { shopMoney: { amount: string; currencyCode: string } } | null;
         variant: {
           title: string | null;
@@ -2033,6 +2091,7 @@ export async function fetchOrdersForPrintAll(
           node {
             name
             createdAt
+            displayFulfillmentStatus
             subtotalPriceSet { shopMoney { amount currencyCode } }
             currentSubtotalPriceSet { shopMoney { amount currencyCode } }
             totalDiscountsSet { shopMoney { amount currencyCode } }
@@ -2047,6 +2106,7 @@ export async function fetchOrdersForPrintAll(
                   title
                   quantity
                   currentQuantity
+                  unfulfilledQuantity
                   discountedUnitPriceSet { shopMoney { amount currencyCode } }
                   variant {
                     title
@@ -2086,6 +2146,36 @@ export async function fetchOrdersForPrintAll(
   }
 
   return nodes.map((o) => {
+    // Teilweise ausgeführt: nur die noch NICHT versandten Positionen auf den
+    // Nachsende-Lieferschein (unfulfilledQuantity), sonst currentQuantity.
+    const isPartial = o.displayFulfillmentStatus === "PARTIALLY_FULFILLED";
+    const qtyOf = (n: PrintAllNode["lineItems"]["edges"][number]["node"]) =>
+      isPartial ? n.unfulfilledQuantity ?? n.currentQuantity ?? n.quantity : n.currentQuantity ?? n.quantity;
+
+    const lineItems = o.lineItems.edges
+      // Zurückgegebene/erstattete/entfernte (bzw. bereits versandte) Positionen
+      // NICHT auf den Lieferschein.
+      .filter((le) => qtyOf(le.node) > 0)
+      .map((le) => {
+        const li = le.node;
+        const qty = qtyOf(li);
+        const unit = parseFloat(li.discountedUnitPriceSet?.shopMoney.amount ?? "0");
+        const unitStr = li.discountedUnitPriceSet?.shopMoney.amount ?? "0";
+        return {
+          title: li.title,
+          variantTitle: li.variant?.title && li.variant.title !== "Default Title" ? li.variant.title : null,
+          quantity: qty,
+          collectionHandles: li.variant?.product?.collections.edges.map((c) => c.node.handle) ?? [],
+          unitPrice: unitStr,
+          lineTotal: (unit * qty).toFixed(2),
+        };
+      });
+
+    // Bei Teil-Ausführung passen die Order-Summen (volle Bestellung) nicht zu
+    // den gezeigten Positionen → aus den gezeigten Zeilen neu rechnen, damit der
+    // Nachsende-Lieferschein in sich stimmig ist (kein Versand/Rabatt doppelt).
+    const shownSubtotal = lineItems.reduce((s, li) => s + parseFloat(li.lineTotal), 0).toFixed(2);
+
     return {
       name: o.name,
       numberClean: o.name.replace(/^#/, ""),
@@ -2093,30 +2183,13 @@ export async function fetchOrdersForPrintAll(
       // current* = Beträge NACH Rückgabe/Erstattung (Fallback = Original,
       // damit nicht-erstattete Bestellungen identisch bleiben). So passt die
       // Summe zu den (ebenfalls current-gefilterten) Positionen.
-      subtotalPrice: (o.currentSubtotalPriceSet ?? o.subtotalPriceSet)?.shopMoney.amount ?? "0",
-      totalDiscounts: (o.currentTotalDiscountsSet ?? o.totalDiscountsSet)?.shopMoney.amount ?? "0",
-      shippingPrice: o.totalShippingPriceSet?.shopMoney.amount ?? "0",
-      totalPrice: (o.currentTotalPriceSet ?? o.totalPriceSet)?.shopMoney.amount ?? "0",
+      subtotalPrice: isPartial ? shownSubtotal : (o.currentSubtotalPriceSet ?? o.subtotalPriceSet)?.shopMoney.amount ?? "0",
+      totalDiscounts: isPartial ? "0" : (o.currentTotalDiscountsSet ?? o.totalDiscountsSet)?.shopMoney.amount ?? "0",
+      shippingPrice: isPartial ? "0" : o.totalShippingPriceSet?.shopMoney.amount ?? "0",
+      totalPrice: isPartial ? shownSubtotal : (o.currentTotalPriceSet ?? o.totalPriceSet)?.shopMoney.amount ?? "0",
       currency: o.totalPriceSet?.shopMoney.currencyCode ?? "EUR",
       shippingAddress: o.shippingAddress,
-      lineItems: o.lineItems.edges
-        // Zurückgegebene/erstattete/entfernte Positionen NICHT auf den
-        // Lieferschein: currentQuantity (nach refund/removal) statt quantity.
-        .filter((le) => (le.node.currentQuantity ?? le.node.quantity) > 0)
-        .map((le) => {
-          const li = le.node;
-          const qty = li.currentQuantity ?? li.quantity;
-          const unit = parseFloat(li.discountedUnitPriceSet?.shopMoney.amount ?? "0");
-          const unitStr = li.discountedUnitPriceSet?.shopMoney.amount ?? "0";
-          return {
-            title: li.title,
-            variantTitle: li.variant?.title && li.variant.title !== "Default Title" ? li.variant.title : null,
-            quantity: qty,
-            collectionHandles: li.variant?.product?.collections.edges.map((c) => c.node.handle) ?? [],
-            unitPrice: unitStr,
-            lineTotal: (unit * qty).toFixed(2),
-          };
-        }),
+      lineItems,
     };
   });
 }

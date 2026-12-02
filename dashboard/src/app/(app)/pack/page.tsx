@@ -1,7 +1,7 @@
 import { requireProfile, hasFeature } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { t, type Locale } from "@/lib/i18n";
-import { fetchUnfulfilledPaidOrders, fetchUnfulfilledUnpaidOrders, fetchOrderForPack, type PackOrder } from "@/lib/shopify";
+import { fetchUnfulfilledPaidOrders, fetchUnfulfilledUnpaidOrders, fetchPartiallyFulfilledPaidOrders, fetchOrderForPack, type PackOrder } from "@/lib/shopify";
 import { createClient } from "@/lib/supabase/server";
 import PackList from "./pack-list";
 import UnpaidList from "./unpaid-list";
@@ -29,12 +29,14 @@ export default async function PackPage() {
 
   let orders: PackOrder[] = [];
   let unpaidOrders: PackOrder[] = [];
+  let partialOrders: PackOrder[] = [];
   let errorMessage: string | null = null;
   let fetchedCount = 0;
   try {
-    [orders, unpaidOrders] = await Promise.all([
+    [orders, unpaidOrders, partialOrders] = await Promise.all([
       fetchUnfulfilledPaidOrders(), // alle offenen bezahlten Bestellungen (paginiert)
       fetchUnfulfilledUnpaidOrders(250),
+      fetchPartiallyFulfilledPaidOrders(), // teilweise ausgeführt → noch offene Artikel nachsenden
     ]);
     fetchedCount = orders.length;
   } catch (e) {
@@ -70,10 +72,12 @@ export default async function PackPage() {
   }
 
   const orderNames = orders.map((o) => o.name);
+  // Status (Session/Druck/Notiz) auch für teilweise ausgeführte Bestellungen laden
+  const statusNames = Array.from(new Set([...orderNames, ...partialOrders.map((o) => o.name)]));
   const { data: sessions } = await supabase
     .from("pack_sessions")
     .select("order_name, status, packed_by, started_at, finished_at, profiles:packed_by(display_name, username)")
-    .in("order_name", orderNames.length > 0 ? orderNames : [""]);
+    .in("order_name", statusNames.length > 0 ? statusNames : [""]);
 
   const sessionMap = new Map<string, {
     status: string;
@@ -95,7 +99,7 @@ export default async function PackPage() {
   const { data: printedSlips } = await supabase
     .from("v_printed_slips_latest")
     .select("order_name, printed_at, printed_by_name")
-    .in("order_name", orderNames.length > 0 ? orderNames : [""]);
+    .in("order_name", statusNames.length > 0 ? statusNames : [""]);
   const slipMap = new Map<string, { printedAt: string; printedBy: string | null }>();
   for (const p of printedSlips ?? []) {
     slipMap.set(p.order_name, { printedAt: p.printed_at, printedBy: p.printed_by_name });
@@ -103,24 +107,25 @@ export default async function PackPage() {
 
   // Notizen pro Bestellung (paid + unpaid) — eigene Tabelle, da viele offene
   // Bestellungen noch keine Pack-Session haben.
-  const noteNames = [...orderNames, ...unpaidOrders.map((o) => o.name)];
+  const noteNames = Array.from(new Set([...statusNames, ...unpaidOrders.map((o) => o.name)]));
   const notesByOrder: Record<string, OrderNote> = {};
   if (noteNames.length > 0) {
     const { data: noteRows } = await supabase
       .from("pack_order_notes")
-      .select("order_name, note, updated_at, profiles:updated_by(display_name, username)")
+      .select("order_name, note, flag, updated_at, profiles:updated_by(display_name, username)")
       .in("order_name", noteNames);
     for (const r of noteRows ?? []) {
       const rel = (r as { profiles?: { display_name?: string | null; username?: string | null } | null }).profiles;
       notesByOrder[r.order_name] = {
-        note: r.note,
+        note: r.note ?? "",
         by: rel?.display_name || rel?.username || null,
         at: r.updated_at,
+        flag: (r as { flag?: "blocked" | "ready" | null }).flag ?? null,
       };
     }
   }
 
-  const ordersWithStatus: PackOrderWithStatus[] = orders.map((o) => {
+  const withStatus = (o: PackOrder): PackOrderWithStatus => {
     const session = sessionMap.get(o.name);
     const slip = slipMap.get(o.name);
     return {
@@ -132,7 +137,9 @@ export default async function PackPage() {
       slipPrintedAt: slip?.printedAt ?? null,
       slipPrintedBy: slip?.printedBy ?? null,
     };
-  });
+  };
+  const ordersWithStatus: PackOrderWithStatus[] = orders.map(withStatus);
+  const partialWithStatus: PackOrderWithStatus[] = partialOrders.map(withStatus);
 
   // Anzahl orders ohne QR (von der aktuellen Liste) — Hinweis für Backfill-Button
   const ordersWithoutQrInList = orders.filter((o) => !o.hasPackQr).length;
@@ -214,7 +221,12 @@ export default async function PackPage() {
             <p className="text-sm text-neutral-500 -mt-1">
               Diese Bestellungen sind <strong>bezahlt</strong>, aber noch <strong>nicht versendet</strong> — sie können jetzt gepackt werden.
             </p>
-            <PackList orders={ordersWithStatus} locale={locale} notes={notesByOrder} />
+            <PackList
+              orders={ordersWithStatus}
+              partialOrders={partialWithStatus}
+              locale={locale}
+              notes={notesByOrder}
+            />
           </section>
 
           {/* Sektion 2: noch nicht bezahlt */}

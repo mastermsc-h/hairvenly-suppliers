@@ -22,10 +22,12 @@ const statusBadge: Record<PackOrderWithStatus["packStatus"], string> = {
 
 export default function PackList({
   orders,
+  partialOrders = [],
   locale,
   notes,
 }: {
   orders: PackOrderWithStatus[];
+  partialOrders?: PackOrderWithStatus[];
   locale: Locale;
   notes: Record<string, OrderNote>;
 }) {
@@ -69,9 +71,37 @@ export default function PackList({
     });
   }
 
+  // Freigegebene Problemfälle (Flag "ready") wandern aus der Hauptliste in die
+  // Nachsende-Gruppe ganz oben — sonst stünden sie doppelt.
+  const readyNames = useMemo(
+    () => new Set(orders.filter((o) => noteMap[o.name]?.flag === "ready").map((o) => o.name)),
+    [orders, noteMap],
+  );
+
+  // Nachsende-Gruppe: teilweise ausgeführte Bestellungen (offene Artikel) +
+  // als "erneut drucken" freigegebene Problemfälle. Dedupe nach Bestellnummer;
+  // neueste zuerst.
+  const nachsende = useMemo(() => {
+    const map = new Map<string, { order: PackOrderWithStatus; partial: boolean; ready: boolean }>();
+    for (const o of partialOrders) {
+      map.set(o.name, { order: o, partial: true, ready: noteMap[o.name]?.flag === "ready" });
+    }
+    for (const o of orders) {
+      if (noteMap[o.name]?.flag !== "ready") continue;
+      const ex = map.get(o.name);
+      if (ex) ex.ready = true;
+      else map.set(o.name, { order: o, partial: false, ready: true });
+    }
+    return [...map.values()].sort(
+      (a, b) => new Date(b.order.createdAt).getTime() - new Date(a.order.createdAt).getTime(),
+    );
+  }, [partialOrders, orders, noteMap]);
+
   const filtered = useMemo(() => {
-    const base = orders.filter((o) =>
-      filter === "printed" ? !!o.slipPrintedAt : filter === "noted" ? !!noteMap[o.name] : true,
+    const base = orders.filter(
+      (o) =>
+        !readyNames.has(o.name) &&
+        (filter === "printed" ? !!o.slipPrintedAt : filter === "noted" ? !!noteMap[o.name] : true),
     );
     const sorted = [...base].sort((a, b) => {
       const diff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
@@ -90,9 +120,18 @@ export default function PackList({
       ].join(" ").toLowerCase();
       return haystack.includes(q);
     });
-  }, [orders, query, sortDesc, filter, noteMap]);
+  }, [orders, query, sortDesc, filter, noteMap, readyNames]);
 
   const localeStr = locale === "de" ? "de-DE" : locale === "tr" ? "tr-TR" : "en-US";
+
+  // Gemeinsamer Notiz-/Flag-Änderungs-Handler (optimistisch im lokalen noteMap)
+  const handleNoteChange = (name: string) => (v: OrderNote | null) =>
+    setNoteMap((m) => {
+      const next = { ...m };
+      if (v) next[name] = v;
+      else delete next[name];
+      return next;
+    });
 
   // Scanner-Einstieg am iMac: Der Handscanner tippt den Lieferschein-QR ins
   // Suchfeld — auf deutscher Tastatur VERWÜRFELT ("httpsÖ--…-pack-27449",
@@ -256,9 +295,9 @@ export default function PackList({
           aber nicht raus → genau die, bei denen eine Notiz fehlt/wichtig ist */}
       <div className="flex flex-wrap items-center gap-2 -mt-1">
         {([
-          ["all", "Alle", orders.length],
-          ["printed", "Gedruckt, nicht versendet", orders.filter((o) => o.slipPrintedAt).length],
-          ["noted", "Mit Notiz", orders.filter((o) => noteMap[o.name]).length],
+          ["all", "Alle", orders.filter((o) => !readyNames.has(o.name)).length],
+          ["printed", "Gedruckt, nicht versendet", orders.filter((o) => !readyNames.has(o.name) && o.slipPrintedAt).length],
+          ["noted", "Mit Notiz", orders.filter((o) => !readyNames.has(o.name) && noteMap[o.name]).length],
         ] as const).map(([key, label, count]) => (
           <button
             key={key}
@@ -275,11 +314,133 @@ export default function PackList({
         ))}
       </div>
 
+      {/* NACHSENDEN / ERNEUT DRUCKEN — Gruppe ganz oben:
+          teilweise ausgeführte Bestellungen (nur offene Artikel) + als "erneut
+          drucken" freigegebene Problemfälle. */}
+      {nachsende.length > 0 && (
+        <section className="space-y-2 rounded-2xl border-2 border-purple-200 bg-purple-50/40 p-3 md:p-4">
+          <div className="flex items-center gap-2">
+            <Printer size={16} className="text-purple-700" />
+            <h3 className="text-sm font-bold text-neutral-900 uppercase tracking-wide">
+              Nachsenden / Erneut drucken
+            </h3>
+            <span className="text-xs font-semibold text-white bg-purple-600 rounded-full px-2 py-0.5">
+              {nachsende.length}
+            </span>
+          </div>
+          <p className="text-xs text-neutral-500">
+            Teilweise ausgeführte Bestellungen (nur noch <strong>offene</strong> Artikel) und als
+            „erneut drucken" freigegebene Problemfälle. Der Lieferschein enthält nur die noch zu
+            versendenden Artikel.
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {nachsende.map(({ order: o, partial, ready }) => (
+              <div
+                key={`ns-${o.id}`}
+                className="flex flex-col gap-2 rounded-xl border border-purple-200 bg-white p-3 shadow-sm"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <a
+                      href={`https://admin.shopify.com/store/${SHOPIFY_STORE_HANDLE}/orders/${o.numericId}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-base font-bold text-neutral-900 hover:text-blue-700 hover:underline"
+                      title="In Shopify öffnen"
+                    >
+                      {o.name}
+                    </a>
+                    <div className="text-xs text-neutral-700 truncate">
+                      {o.customerName ?? "—"}
+                      {o.shippingAddress?.city ? ` · ${o.shippingAddress.city}` : ""}
+                    </div>
+                    <div className="text-[11px] text-neutral-400">
+                      {new Date(o.createdAt).toLocaleDateString(localeStr, { day: "2-digit", month: "2-digit" })}{" "}
+                      {new Date(o.createdAt).toLocaleTimeString(localeStr, { hour: "2-digit", minute: "2-digit" })}
+                    </div>
+                  </div>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    {partial && (
+                      <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-blue-600 text-white">
+                        Teilweise ausgeführt
+                      </span>
+                    )}
+                    {ready && (
+                      <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-emerald-600 text-white">
+                        Freigegeben
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="text-xs text-neutral-800">
+                  <span className="font-semibold">{o.totalQuantity} ×</span>{" "}
+                  <span className="text-neutral-600">
+                    {o.lineItems.slice(0, 3).map((li) => li.title).join(", ")}
+                    {o.lineItems.length > 3 ? "…" : ""}
+                  </span>
+                </div>
+                {partial && (
+                  <div className="text-[11px] text-blue-700">
+                    Nur diese {o.totalQuantity} Artikel sind noch offen — der Rest ist bereits versandt.
+                  </div>
+                )}
+
+                <OrderNoteCell orderName={o.name} value={noteMap[o.name] ?? null} onChange={handleNoteChange(o.name)} />
+
+                {o.slipPrintedAt && (
+                  <div className="inline-flex items-center gap-1 text-[11px] text-emerald-700">
+                    <Printer size={11} /> zuletzt gedruckt{" "}
+                    {new Date(o.slipPrintedAt).toLocaleString(localeStr, {
+                      day: "2-digit",
+                      month: "2-digit",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      timeZone: "Europe/Berlin",
+                    })}{" "}
+                    Uhr
+                    <button
+                      type="button"
+                      onClick={() => handleResetPrint(o.numberClean)}
+                      disabled={isPending}
+                      title="Druck-Status zurücksetzen"
+                      className="ml-0.5 text-neutral-400 hover:text-red-600 disabled:opacity-40"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                )}
+
+                <div className="mt-auto flex items-center gap-2 pt-1">
+                  <a
+                    href={`/pack/print-all?order=${o.numberClean}`}
+                    target="_blank"
+                    rel="noopener"
+                    className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-purple-600 text-white text-sm font-semibold hover:bg-purple-700 transition"
+                  >
+                    <Printer size={15} /> Lieferschein drucken
+                  </a>
+                  <Link
+                    href={`/pack/${o.numberClean}`}
+                    className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg border border-neutral-300 text-sm text-neutral-700 hover:bg-neutral-50 transition"
+                    title="Bestellung packen"
+                  >
+                    Packen <ArrowRight size={14} />
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {filtered.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-neutral-200 p-10 text-center text-neutral-500 shadow-sm">
-          <Package2 className="mx-auto mb-3 text-neutral-300" size={40} />
-          <div>{t(locale, "shipping.empty")}</div>
-        </div>
+        nachsende.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-neutral-200 p-10 text-center text-neutral-500 shadow-sm">
+            <Package2 className="mx-auto mb-3 text-neutral-300" size={40} />
+            <div>{t(locale, "shipping.empty")}</div>
+          </div>
+        ) : null
       ) : (
         <>
         {/* MOBIL (iPhone/iPad hochkant): Karten statt Tabelle. Die Tabelle war
