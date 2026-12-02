@@ -3,7 +3,7 @@ import { type Locale } from "@/lib/i18n";
 import { fetchSteuerPosten, fetchSteuerJahre } from "@/lib/actions/steuer";
 import SteuerLedger from "./steuer-ledger";
 import UstMonate from "../ust-monate";
-import { ladeUstMonate } from "@/lib/steuer/ust-monate";
+import { ladeUstEinheitlich } from "@/lib/steuer/ust-einheitlich";
 
 export default async function PrepaymentsPage({
   searchParams,
@@ -19,7 +19,7 @@ export default async function PrepaymentsPage({
   const [posten, jahre, ustMonate] = await Promise.all([
     fetchSteuerPosten(jahr),
     fetchSteuerJahre(),
-    ladeUstMonate(jahr).catch((e) => {
+    ladeUstEinheitlich(jahr).catch((e) => {
       console.error("[steuer] USt je Monat", e);
       return [];
     }),
@@ -27,7 +27,13 @@ export default async function PrepaymentsPage({
 
   return (
     <>
-      <SteuerLedger locale={locale} jahr={jahr} jahre={jahre} posten={posten} />
+      <SteuerLedger
+        locale={locale}
+        jahr={jahr}
+        jahre={jahre}
+        posten={posten}
+        ustStand={Object.fromEntries(ustMonate.map((m) => [m.monat, { betrag: m.stand.betrag, status: m.stand.status, bisher: m.stand.bisher }]))}
+      />
       <div className="px-4 md:px-8 pb-8 max-w-5xl mx-auto">
         <UstMonate jahr={jahr} monate={ustMonate} />
       </div>

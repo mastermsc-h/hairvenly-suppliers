@@ -669,6 +669,9 @@ export interface LiqRohdaten {
     sollOffen?: Record<string, number>;
     /** Schlüssel aus sollOffen, deren Soll nur eine Schätzung ist. */
     sollGeschaetzt?: string[];
+    /** Einheitlicher USt-Stand je Monat (ladeUstMonate → stand): abgeschlossene, noch nicht gemeldete
+     *  Monate rechnen mit diesem Wert statt mit dem Ø-Modell. */
+    ustStand?: Record<string, { betrag: number; status: string }>;
     /** Datum aus dem Steuer-Ledger je offenem Soll, "art|zeitraum" → YYYY-MM-DD. */
     sollFaellig?: Record<string, string>;
   };
@@ -767,6 +770,8 @@ export interface Ereignis {
   orderId?: string;
   /** Steuerart für Symbole/Filter (nur art "steuer"). */
   steuer?: "ust" | "lst" | "est" | "gewst";
+  /** USt-VA: Monat, für den sie gilt (YYYY-MM). */
+  ustMonat?: string;
   /** Betrag beruht auf einer Schätzung (Soll als Schätzung markiert bzw. Modell). */
   schaetzung?: boolean;
   /** Steuern: Rechenweg des Betrags (Teilbeträge, + erhöht die Zahlung, − mindert sie). Nur zur Anzeige. */
@@ -1453,12 +1458,28 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
       if (!faellig || faellig > ende) break;
       // Ebru einzeln geplant → deren EUSt steckt schon in eustProMonat, kein Ø obendrauf
       const eustAndere = m >= aktMonat && !ebruEinzeln ? eustAndereMonat : 0;
-      const si = sollInfo(roh, `ust_va|${m}`);
-      const soll = si.soll;
-      const betrag = soll !== undefined ? r2(soll) : r2(ustBasis + (ustZusatz[m] ?? 0) - (eustProMonat[m] ?? 0) - eustAndere);
       const eustBank = roh.steuern.eustBezahlt[m] ?? 0;
+      // Einheitliche Rangfolge (ladeUstMonate → stand): gemeldetes Soll > berechnet (abgeschlossener
+      // Monat, echte Daten) > geschätztes Soll aus dem Ledger > Ø-Modell. Noch nicht abgebuchte EUSt
+      // geplanter Einfuhren dieses Monats (DHL bucht Wochen später) wird zusätzlich abgezogen.
+      const st = roh.steuern.ustStand?.[m];
+      const ausDaten = m < aktMonat && st?.status === "berechnet" ? st.betrag : undefined;
+      const siRoh = sollInfo(roh, `ust_va|${m}`);
+      const si = ausDaten !== undefined && siRoh.soll !== undefined && siRoh.schaetzung ? { soll: undefined, zusatz: "", schaetzung: true } : siRoh;
+      const soll = si.soll;
+      const eustGeplantRest = r2(Math.max(0, (eustProMonat[m] ?? 0) - eustBank));
+      const betrag = soll !== undefined
+        ? r2(soll)
+        : ausDaten !== undefined
+          ? r2(ausDaten - eustGeplantRest)
+          : r2(ustBasis + (ustZusatz[m] ?? 0) - (eustProMonat[m] ?? 0) - eustAndere);
       const rechnung = soll !== undefined
         ? [{ text: si.schaetzung ? "Schätzung, eingetragen bei den Vorauszahlungen" : "Soll laut Vorauszahlungen (Steuerberater)", betrag: r2(soll) }]
+        : ausDaten !== undefined
+          ? [
+              { text: "Berechnet aus echten Umsätzen, Vorsteuer und EUSt laut Konto (Monat abgeschlossen)", betrag: r2(ausDaten) },
+              { text: "EUSt geplanter Einfuhren (noch nicht abgebucht)", betrag: r2(-eustGeplantRest) },
+            ].filter((x, i) => i === 0 || Math.abs(x.betrag) >= 1)
         : [
             { text: e.ustBasisMonat ? "USt-Basis laut Einstellung" : `Ø USt vor Einfuhr-Verrechnung (${hist.length} Monate)`, betrag: r2(ustBasis) },
             { text: "USt auf Aktion / Flaute danach", betrag: r2(ustZusatz[m] ?? 0) },
@@ -1477,6 +1498,7 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
         label: (betrag < 0 ? `USt-Erstattung ${m} (EUSt-Verrechnung)` : `USt-VA ${m}`) + si.zusatz,
         sofort: datum < start,
         steuer: "ust",
+        ustMonat: m,
         schaetzung: si.schaetzung,
         rechnung,
       });

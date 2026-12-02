@@ -5,7 +5,8 @@ import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { requireFeature } from "@/lib/auth";
 import { syncShopifyUmsatz } from "@/lib/shopify-umsatz";
 import { salonUmsatzJahr } from "@/lib/finanzen/salon-umsatz";
-import { eustJeMonat } from "@/lib/steuer/ust-monate";
+import { eustJeMonat, type UstMonat } from "@/lib/steuer/ust-monate";
+import { ladeUstEinheitlich } from "@/lib/steuer/ust-einheitlich";
 import type { EustMonat, FinanzInput, FinanzMitarbeiter, FinanzMonatsdaten, MitarbeiterGehaltsVerlauf, SalonUmsatzMonat, ShopifyUmsatzMonat } from "@/lib/types";
 
 const PATH = "/finances/overview";
@@ -58,6 +59,13 @@ export async function fetchEustJahr(jahr: number): Promise<EustMonat[]> {
   await requireFeature("finances");
   if (!Number.isInteger(jahr) || jahr < 2000 || jahr > 2100) return [];
   return eustJeMonat(jahr);
+}
+
+/** Einheitlicher USt-Stand je Monat (dieselbe Quelle wie Startseite, Vorauszahlungen, Liquidität). */
+export async function fetchUstJahr(jahr: number): Promise<UstMonat[]> {
+  await requireFeature("finances");
+  if (!Number.isInteger(jahr) || jahr < 2000 || jahr > 2100) return [];
+  return ladeUstEinheitlich(jahr);
 }
 
 /** Einen Monat sofort neu aus Shopify holen (Button „Aktualisieren"). */

@@ -52,7 +52,46 @@ export interface UstMonat {
   /** Herkunft des Finanzamt-Werts. */
   quelle: "konto" | "eingetragen" | "schaetzung" | null;
   laufend: boolean;
+  /** EINHEITLICHER Stand dieses Monats — alle Seiten zeigen diesen Wert (siehe ustStand). */
+  stand: UstStand;
 }
+
+/**
+ * Einheitliche Rangfolge für die USt-Voranmeldung eines Monats (Startseite, Vorauszahlungen,
+ * Liquidität, Einnahmen & Ausgaben, Hi):
+ *   1. bezahlt/erstattet — Finanzamt-Ist laut Konto oder eingetragen
+ *   2. gemeldet          — Soll vom Steuerberater (keine Schätzung)
+ *   3. berechnet         — abgeschlossener Monat: echte Bestellungen + Vorsteuer + EUSt laut Konto
+ *   4. laufend           — Monat läuft noch: bisheriger Stand (Startseite/Liquidität setzen die Prognose ein)
+ * + Zahlung, − Erstattung.
+ */
+export interface UstStand {
+  betrag: number;
+  status: "bezahlt" | "erstattet" | "gemeldet" | "berechnet" | "laufend";
+  /** Fälligkeit: eingetragen, sonst 10. des übernächsten Monats (Dauerfristverlängerung), Wochenende → Montag. */
+  faellig: string;
+  /** Zahl-/Erstattungsdatum laut Ledger (nur bezahlt/erstattet). */
+  datum: string | null;
+  /** Nur laufend: bisheriger Stand, wenn betrag die Prognose der Liquiditätsvorschau ist (ladeUstEinheitlich). */
+  bisher?: number;
+}
+
+/** 10. des übernächsten Monats (Dauerfristverlängerung); fällt er aufs Wochenende → Montag. */
+export function ustFaelligkeit(monat: string): string {
+  const [y, m] = monat.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m + 1, 10));
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Kurztext zum Status, gleich auf allen Seiten. */
+export const UST_STATUS_TEXT: Record<UstStand["status"], string> = {
+  bezahlt: "bezahlt",
+  erstattet: "erstattet",
+  gemeldet: "gemeldet (Steuerberater)",
+  berechnet: "berechnet — noch nicht gemeldet",
+  laufend: "Monat läuft noch",
+};
 
 async function alle<T>(q: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
   const out: T[] = [];
@@ -90,8 +129,8 @@ export async function ladeUstMonate(jahr: number, sb: Sb = createServiceClient()
       sb.from("bank_transactions").select("booking_date, amount, kategorie, account_iban, steuer_split")
         .gte("booking_date", `${jahr}-01-01`).lte("booking_date", `${jahr + 1}-01-31`).order("booking_date").order("id").range(from, to),
     ),
-    alle<{ zeitraum: string; richtung: string; ist_betrag: number; soll_betrag: number; soll_schaetzung: boolean | null; ist_quelle: string | null }>((from, to) =>
-      sb.from("steuer_posten").select("zeitraum, richtung, ist_betrag, soll_betrag, soll_schaetzung, ist_quelle").eq("art", "ust_va").eq("jahr", jahr).range(from, to),
+    alle<{ zeitraum: string; richtung: string; ist_betrag: number; soll_betrag: number; soll_schaetzung: boolean | null; ist_quelle: string | null; faellig_am: string | null; bezahlt_am: string | null }>((from, to) =>
+      sb.from("steuer_posten").select("zeitraum, richtung, ist_betrag, soll_betrag, soll_schaetzung, ist_quelle, faellig_am, bezahlt_am").eq("art", "ust_va").eq("jahr", jahr).range(from, to),
     ),
     sb.from("steuer_posten").select("ist_betrag").eq("art", "ust_nachzahlung").eq("zeitraum", SALON_NACHMELDUNG_ZEITRAUM).maybeSingle()
       .then((r) => (r.data ?? null) as { ist_betrag: number } | null),
@@ -143,6 +182,15 @@ export async function ladeUstMonate(jahr: number, sb: Sb = createServiceClient()
       finanzamt = vz * Number(p.soll_betrag);
       quelle = p.soll_schaetzung ? "schaetzung" : "eingetragen";
     }
+    const berechnet = r0(ust - vorsteuer - eust);
+    const laufend = m === heute.slice(0, 7);
+    const faellig = p?.faellig_am?.slice(0, 10) ?? ustFaelligkeit(m);
+    let stand: UstStand;
+    if (p && Number(p.ist_betrag) !== 0)
+      stand = { betrag: r0(vz * Number(p.ist_betrag)), status: vz < 0 ? "erstattet" : "bezahlt", faellig, datum: p.bezahlt_am?.slice(0, 10) ?? null };
+    else if (p && Number(p.soll_betrag) !== 0 && !p.soll_schaetzung)
+      stand = { betrag: r0(vz * Number(p.soll_betrag)), status: "gemeldet", faellig, datum: null };
+    else stand = { betrag: berechnet, status: laufend ? "laufend" : "berechnet", faellig, datum: null };
     return {
       monat: m,
       shopDe: r0(a.shopDe),
@@ -157,10 +205,11 @@ export async function ladeUstMonate(jahr: number, sb: Sb = createServiceClient()
         (salonNachgemeldet || (finanzamt !== null && m in GEMELDET_OHNE_SALON && finanzamt - GEMELDET_OHNE_SALON[m] >= (a.salon * 19) / 119 / 2)),
       vorsteuer: r0(vorsteuer),
       eust: r0(eust),
-      berechnet: r0(ust - vorsteuer - eust),
+      berechnet,
       finanzamt: finanzamt === null ? null : r0(finanzamt),
       quelle,
-      laufend: m === heute.slice(0, 7),
+      laufend,
+      stand,
     };
   });
 }

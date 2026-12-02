@@ -4,9 +4,19 @@ import { Fragment, useEffect, useMemo, useState, useTransition } from "react";
 import { t, type Locale } from "@/lib/i18n";
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, Pencil, Plus, RefreshCw, Trash2, Users } from "lucide-react";
 import type { EustMonat, FinanzInput, FinanzMitarbeiter, FinanzMonatsdaten, MitarbeiterGehaltsVerlauf, SalonUmsatzMonat, ShopifyUmsatzMonat, SteuerArt, SteuerPosten } from "@/lib/types";
-import { aktualisiereShopifyUmsatz, fetchEustJahr, fetchFinanzJahr, fetchSalonUmsatzJahr, fetchShopifyUmsatzJahr, saveFinanzMonat } from "@/lib/actions/finanzen";
+import { aktualisiereShopifyUmsatz, fetchEustJahr, fetchUstJahr, fetchFinanzJahr, fetchSalonUmsatzJahr, fetchShopifyUmsatzJahr, saveFinanzMonat } from "@/lib/actions/finanzen";
 import { fetchSteuerPosten, upsertSteuerIst } from "@/lib/actions/steuer";
 import { compute, safeDiv, taxChain } from "@/lib/finanzen/steuerrechnung";
+import type { UstMonat } from "@/lib/steuer/ust-monate";
+
+/** Status-Text des einheitlichen USt-Stands (wie UST_STATUS_TEXT, hier ohne Server-Import). */
+const UST_STAND_TEXT: Record<UstMonat["stand"]["status"], string> = {
+  bezahlt: "bezahlt laut Konto",
+  erstattet: "erstattet laut Konto",
+  gemeldet: "gemeldet (Steuerberater)",
+  berechnet: "berechnet — noch nicht gemeldet",
+  laufend: "bisher — Monat läuft noch",
+};
 
 // Gespeichert wird Netto; eingegeben wird (wie im Sheet) der Brutto-Rechnungsbetrag.
 function fromBrutto(label: string, brutto: number, ustRate: number) {
@@ -76,9 +86,11 @@ type Props = {
   staffVerlauf?: MitarbeiterGehaltsVerlauf[];
   /** Echte EUSt je Monat; null = nicht geladen → angenommene Vorsteuer auf Ware. */
   initialEust?: EustMonat[] | null;
+  /** Einheitlicher USt-Stand je Monat (ladeUstMonate). Fehlt er, gilt die Rechnung des Monatsrechners. */
+  initialUst?: UstMonat[] | null;
 };
 
-export default function FinanceOverview({ locale, initialJahr, initialMonat, initialRows, initialSteuerPosten, initialShopify, initialSalon, staffEmployees, staffVerlauf = [], initialEust = null }: Props) {
+export default function FinanceOverview({ locale, initialJahr, initialMonat, initialRows, initialSteuerPosten, initialShopify, initialSalon, staffEmployees, staffVerlauf = [], initialEust = null, initialUst = null }: Props) {
   const [personalOffen, setPersonalOffen] = useState(false);
   const [jahr, setJahr] = useState(initialJahr);
   const [monat, setMonat] = useState(initialMonat);
@@ -99,6 +111,17 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
   const [eust, setEust] = useState<Record<number, Record<string, EustMonat>>>(() =>
     initialEust ? { [initialJahr]: Object.fromEntries(initialEust.map((e) => [e.monat, e])) } : {}
   );
+  // Einheitlicher USt-Stand je Jahr → Monat (YYYY-MM): ersetzt die Zahllast des Rechners, damit diese
+  // Seite dieselben USt-Beträge zeigt wie Startseite, Vorauszahlungen und Liquidität.
+  const [ustStand, setUstStand] = useState<Record<number, Record<string, UstMonat>>>(() =>
+    initialUst ? { [initialJahr]: Object.fromEntries(initialUst.map((u) => [u.monat, u])) } : {}
+  );
+  const ustFuer = (j: number, m: number): UstMonat | undefined => ustStand[j]?.[`${j}-${String(m).padStart(2, "0")}`];
+  /** Rechnerergebnis mit der einheitlichen USt-Zahllast; ustRechner = eigene Schätzung des Rechners. */
+  const mitUst = (j: number, m: number, calc: ReturnType<typeof compute>) => {
+    const u = ustFuer(j, m);
+    return u ? { ...calc, ustRechner: calc.ustZahllast, ustZahllast: u.stand.betrag } : { ...calc, ustRechner: calc.ustZahllast };
+  };
   const [salon, setSalon] = useState<Record<string, SalonUmsatzMonat>>(() =>
     Object.fromEntries(initialSalon.map((u) => [u.monat, u]))
   );
@@ -124,13 +147,15 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
     setJahr(next);
     if (!loadedYears.includes(next)) {
       startYearLoad(async () => {
-        const [rows, posten, umsatz, salonJahr, eustJahr] = await Promise.all([
+        const [rows, posten, umsatz, salonJahr, eustJahr, ustJahr] = await Promise.all([
           fetchFinanzJahr(next),
           fetchSteuerPosten(next),
           fetchShopifyUmsatzJahr(next),
           fetchSalonUmsatzJahr(next),
           fetchEustJahr(next).catch(() => null),
+          fetchUstJahr(next).catch(() => null),
         ]);
+        if (ustJahr) setUstStand((prev) => ({ ...prev, [next]: Object.fromEntries(ustJahr.map((u) => [u.monat, u])) }));
         if (eustJahr) setEust((prev) => ({ ...prev, [next]: Object.fromEntries(eustJahr.map((e) => [e.monat, e])) }));
         setShopify((prev) => ({ ...prev, ...Object.fromEntries(umsatz.map((u) => [u.monat, u])) }));
         setSalon((prev) => ({ ...prev, ...Object.fromEntries(salonJahr.map((u) => [u.monat, u])) }));
@@ -185,7 +210,10 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
   const eustMonat = eust[jahr]?.[ymOf(jahr, monat)] ?? null;
   const isPrefilled = !isSaved && !isEdited;
 
-  const c = useMemo(() => compute(current, jahr), [current, jahr]);
+  const ustAkt = ustFuer(jahr, monat);
+  const c = useMemo(() => mitUst(jahr, monat, compute(current, jahr)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [current, jahr, monat, ustStand]);
 
   function update(patch: Partial<FinanzInput>) {
     setEdits((prev) => ({ ...prev, [k]: { ...current, ...patch } }));
@@ -232,10 +260,10 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
       Array.from({ length: 12 }, (_, i) => {
         const m = i + 1;
         const input = effective(jahr, m);
-        return { monat: m, input, calc: input ? compute(input, jahr) : null };
+        return { monat: m, input, calc: input ? mitUst(jahr, m, compute(input, jahr)) : null };
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [jahr, saved, edits, shopify, salon, eust]
+    [jahr, saved, edits, shopify, salon, eust, ustStand]
   );
   const recorded = yearMonths.filter((r) => r.calc);
   const yrNetto = recorded.reduce((s, r) => s + r.calc!.totalNetto, 0);
@@ -258,7 +286,7 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
   const jahrSatz = (betrag: number) => safeDiv(betrag, jahrGewinn > 0 ? jahrGewinn : 0);
   const satz = { est: jahrSatz(jahrTax.estGesamt), gewst: jahrSatz(jahrTax.gewstJahr), gesamt: jahrSatz(jahrTax.steuerGesamt) };
   const jsMonate = jahrMonate.filter((r) => r.monat <= monat);
-  const jsSumme = (f: (x: ReturnType<typeof compute>) => number) => jsMonate.reduce((s, r) => s + f(r.calc!), 0);
+  const jsSumme = (f: (x: ReturnType<typeof mitUst>) => number) => jsMonate.reduce((s, r) => s + f(r.calc!), 0);
   const js = {
     netto: jsSumme((x) => x.totalNetto),
     ausgaben: jsSumme((x) => x.totalExpensesNetto),
@@ -863,16 +891,49 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
           {/* UMSATZSTEUER */}
           <SectionCard title={t(locale, "finance.vat")} color="red">
             <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-neutral-600">{t(locale, "finance.vat.from_revenue")}</span>
-                <span className="tabular-nums">{fmt(c.totalUstEinnahmen)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-neutral-600">{t(locale, "finance.vat.input_tax")}</span>
-                <span className="tabular-nums text-red-600">-{fmt(c.totalVorsteuer)}</span>
-              </div>
+              {ustAkt ? (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-neutral-600">USt auf Umsätze (Shop Deutschland + Salon)</span>
+                    <span className="tabular-nums">{fmt(ustAkt.ust)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-neutral-600">Vorsteuer Inland (laut Konto)</span>
+                    <span className="tabular-nums text-red-600">-{fmt(ustAkt.vorsteuer)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-neutral-600">Einfuhrumsatzsteuer (Zollrechnungen)</span>
+                    <span className="tabular-nums text-red-600">-{fmt(ustAkt.eust)}</span>
+                  </div>
+                  {ustAkt.stand.status !== "berechnet" && ustAkt.stand.status !== "laufend" && ustAkt.stand.betrag !== ustAkt.berechnet && (
+                    <div className="flex justify-between text-xs text-neutral-500">
+                      <span>Gerechnet {fmt(ustAkt.berechnet)} — es gilt der Betrag laut Finanzamt</span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-neutral-600">{t(locale, "finance.vat.from_revenue")}</span>
+                    <span className="tabular-nums">{fmt(c.totalUstEinnahmen)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-neutral-600">{t(locale, "finance.vat.input_tax")}</span>
+                    <span className="tabular-nums text-red-600">-{fmt(c.totalVorsteuer)}</span>
+                  </div>
+                </>
+              )}
               <div className="flex justify-between items-center bg-red-50 rounded-lg px-4 py-2 font-bold text-red-800">
-                <span>{t(locale, "finance.vat.liability")}</span>
+                <span>
+                  {t(locale, "finance.vat.liability")}
+                  {ustAkt && (
+                    <span className="block text-xs font-normal text-red-600">
+                      {ustAkt.stand.status === "laufend" && ustAkt.stand.bisher !== undefined
+                        ? `Prognose ganzer Monat — bisher ${fmt(ustAkt.stand.bisher)}`
+                        : UST_STAND_TEXT[ustAkt.stand.status]}
+                    </span>
+                  )}
+                </span>
                 <div className="text-right">
                   <div className="tabular-nums">{fmt(c.ustZahllast)}</div>
                   <div className="text-xs font-normal text-red-600 tabular-nums">{fmt(js.ust)} kumuliert ({jsLabel})</div>
@@ -1003,7 +1064,7 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
             jahr={jahr}
             monat={monat}
             posten={jahrPosten}
-            ustBerechnet={c.ustZahllast}
+            ustBerechnet={ustAkt?.berechnet ?? c.ustRechner}
             berechnetGrob={isPrefilled}
             personnelBrutto={c.personnelBrutto}
             onPostenSaved={(p) => updatePosten(jahr, p)}

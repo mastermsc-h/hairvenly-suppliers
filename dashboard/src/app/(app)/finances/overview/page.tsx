@@ -1,6 +1,6 @@
 import { requireFeature } from "@/lib/auth";
 import { type Locale } from "@/lib/i18n";
-import { fetchEustJahr, fetchFinanzJahr, fetchSalonUmsatzJahr, fetchShopifyUmsatzJahr, fetchStaffGehaelter, fetchStaffGehaltsVerlauf } from "@/lib/actions/finanzen";
+import { fetchEustJahr, fetchUstJahr, fetchFinanzJahr, fetchSalonUmsatzJahr, fetchShopifyUmsatzJahr, fetchStaffGehaelter, fetchStaffGehaltsVerlauf } from "@/lib/actions/finanzen";
 import { fetchSteuerPosten } from "@/lib/actions/steuer";
 import FinanceOverview from "./finance-overview";
 import ZahlungsWarnungen from "../../zahlungs-warnungen";
@@ -10,7 +10,7 @@ export default async function FinanceOverviewPage() {
   const locale = (profile.language ?? "de") as Locale;
   const now = new Date();
   const jahr = now.getFullYear();
-  const [rows, posten, shopify, salon, staffEmployees, staffVerlauf, eust] = await Promise.all([
+  const [rows, posten, shopify, salon, staffEmployees, staffVerlauf, eust, ust] = await Promise.all([
     fetchFinanzJahr(jahr),
     fetchSteuerPosten(jahr),
     fetchShopifyUmsatzJahr(jahr),
@@ -20,6 +20,11 @@ export default async function FinanceOverviewPage() {
     // Fehler → null: die Seite rechnet dann wie bisher mit der angenommenen Vorsteuer auf Ware
     fetchEustJahr(jahr).catch((e) => {
       console.warn("[finanzen] EUSt je Monat:", e instanceof Error ? e.message : e);
+      return null;
+    }),
+    // Fehler → null: die Seite zeigt dann die eigene Rechnung des Monatsrechners
+    fetchUstJahr(jahr).catch((e) => {
+      console.warn("[finanzen] USt je Monat:", e instanceof Error ? e.message : e);
       return null;
     }),
   ]);
@@ -38,6 +43,7 @@ export default async function FinanceOverviewPage() {
       staffEmployees={staffEmployees}
       staffVerlauf={staffVerlauf}
       initialEust={eust}
+      initialUst={ust}
     />
     </>
   );

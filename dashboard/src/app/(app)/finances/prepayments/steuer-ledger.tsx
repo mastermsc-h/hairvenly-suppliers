@@ -79,13 +79,23 @@ const STATUS_STYLE: Record<StatusKey, string> = {
   erstattung_erhalten: "bg-emerald-100 text-emerald-800",
 };
 
+/** USt-VA ohne Soll und Ist: einheitlich berechneter Stand (ladeUstMonate → stand), + Zahlung / − Erstattung. */
+type UstStandMap = Record<string, { betrag: number; status: string; bisher?: number }>;
+function ustBerechnet(p: SteuerPosten, stand: UstStandMap | undefined): { betrag: number; laufend: boolean; bisher?: number } | null {
+  if (p.art !== "ust_va" || Number(p.ist_betrag) || Number(p.soll_betrag)) return null;
+  const st = stand?.[p.zeitraum];
+  if (!st || (st.status !== "berechnet" && st.status !== "laufend")) return null;
+  return { betrag: st.betrag, laufend: st.status === "laufend", bisher: st.bisher };
+}
+
 export default function SteuerLedger({
-  locale, jahr, jahre, posten,
+  locale, jahr, jahre, posten, ustStand,
 }: {
   locale: Locale;
   jahr: number;
   jahre: number[];
   posten: SteuerPosten[];
+  ustStand?: UstStandMap;
 }) {
   const router = useRouter();
   const [editing, setEditing] = useState<SteuerPosten | null>(null);
@@ -97,8 +107,15 @@ export default function SteuerLedger({
 
   // KPIs
   const kpi = useMemo(() => {
-    let offen = 0, bezahlt = 0, erstOffen = 0, erstErhalten = 0;
+    let offen = 0, bezahlt = 0, erstOffen = 0, erstErhalten = 0, berechnetOffen = 0;
     for (const p of posten) {
+      // Abgeschlossene, noch nicht gemeldete USt-Monate zählen mit ihrem berechneten Betrag
+      const b = ustBerechnet(p, ustStand);
+      if (b && !b.laufend) {
+        if (b.betrag >= 0) { offen += b.betrag; berechnetOffen += b.betrag; }
+        else erstOffen += -b.betrag;
+        continue;
+      }
       const soll = Number(p.soll_betrag) || 0;
       const ist = Number(p.ist_betrag) || 0;
       if (p.richtung === "erstattung") {
@@ -109,8 +126,8 @@ export default function SteuerLedger({
         bezahlt += ist;
       }
     }
-    return { offen, bezahlt, erstOffen, erstErhalten };
-  }, [posten]);
+    return { offen, bezahlt, erstOffen, erstErhalten, berechnetOffen };
+  }, [posten, ustStand]);
 
   const overdueCount = useMemo(
     () => posten.filter((p) => deriveStatus(p).overdue).length,
@@ -170,7 +187,7 @@ export default function SteuerLedger({
         <KpiTile
           icon={<Wallet size={18} />} tone="red"
           label={tl("open")} value={fmt(kpi.offen)}
-          sub={overdueCount > 0 ? `${overdueCount} ${tl("overdue")}` : tl("open_sub")}
+          sub={overdueCount > 0 ? `${overdueCount} ${tl("overdue")}` : kpi.berechnetOffen > 0 ? `inkl. ${fmt(kpi.berechnetOffen)} USt berechnet (noch nicht gemeldet)` : tl("open_sub")}
           subWarn={overdueCount > 0}
         />
         <KpiTile
@@ -224,8 +241,9 @@ export default function SteuerLedger({
                         const st = deriveStatus(p);
                         const sollN = Number(p.soll_betrag) || 0;
                         const istN = Number(p.ist_betrag) || 0;
-                        const rest = p.richtung === "erstattung"
-                          ? Math.max(0, sollN - istN)
+                        const ber = ustBerechnet(p, ustStand);
+                        const rest = ber
+                          ? (ber.laufend ? 0 : Math.max(0, ber.betrag))
                           : Math.max(0, sollN - istN);
                         return (
                           <tr key={p.id} className="border-b border-neutral-100 hover:bg-neutral-50">
@@ -254,7 +272,21 @@ export default function SteuerLedger({
                               {fmtDate(p.faellig_am)}
                             </td>
                             <td className="py-2 px-3 text-right tabular-nums">
-                              {sollN ? fmt(sollN) : "—"}
+                              {ber ? (
+                                <span
+                                  className="text-neutral-500"
+                                  title={ber.laufend
+                                    ? ber.bisher !== undefined
+                                      ? `Monat läuft noch: Prognose für den ganzen Monat (wie Startseite und Liquiditätsvorschau). Bisher laut echten Daten: ${fmt(ber.bisher)}`
+                                      : "Monat läuft noch: bisheriger Stand aus Bestellungen, Vorsteuer und EUSt laut Konto"
+                                    : "Berechnet aus den echten Bestellungen, der Vorsteuer und der EUSt laut Konto — derselbe Wert wie auf Startseite und in der Liquiditätsvorschau. Sobald der Steuerberater meldet, hier eintragen."}
+                                >
+                                  {ber.betrag < 0 ? `↩ ${fmt(-ber.betrag)}` : fmt(ber.betrag)}
+                                  <span className="block text-[10px] font-medium text-blue-700">
+                                    {ber.laufend ? (ber.bisher !== undefined ? "Prognose · Monat läuft" : "bisher · Monat läuft") : ber.betrag < 0 ? "berechnet · Erstattung" : "berechnet"}
+                                  </span>
+                                </span>
+                              ) : sollN ? fmt(sollN) : "—"}
                               {sollN !== 0 && p.soll_schaetzung && (
                                 <span
                                   className="block text-[10px] font-medium text-amber-700"

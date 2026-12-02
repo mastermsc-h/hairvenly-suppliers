@@ -2,7 +2,7 @@ import { createServiceClient } from "@/lib/supabase/server";
 import { ladeKontoVerlauf, ladePrognose } from "@/lib/liquiditaet/daten";
 import { ladeHy, ladeSteuerKasse } from "@/lib/cockpit/daten";
 import type { SteuerKasseDaten } from "@/lib/cockpit/typen";
-import { ladeUstMonate, SALON_NACHMELDUNG_ZEITRAUM, type UstMonat } from "@/lib/steuer/ust-monate";
+import { ladeUstMonate, SALON_NACHMELDUNG_ZEITRAUM, ustFaelligkeit, type UstMonat } from "@/lib/steuer/ust-monate";
 import { KATEGORIE_BY_KEY } from "@/lib/bank/kategorien";
 import { kontoZweck } from "@/lib/bank/konten";
 
@@ -128,11 +128,7 @@ export async function ladeFinanzStart(): Promise<FinanzStart> {
 
   // ── Umsatzsteuer ──
   const fest = (m: UstMonat) => m.finanzamt !== null && m.quelle !== "schaetzung";
-  const faellig = (m: string) => {
-    const [y, mo] = m.split("-").map(Number);
-    const d = new Date(Date.UTC(y, mo + 1, 10));
-    return d.toISOString().slice(0, 10);
-  };
+  const faellig = ustFaelligkeit;
   const offeneMonate = ustMonate.filter((m) => !fest(m)).map((m) => ({ monat: m.monat, betrag: m.berechnet, faellig: faellig(m.monat) }));
   // Ohne Salon gemeldete Monate: USt auf den Salon ist eine offene Nachzahlung (siehe SALON_NICHT_GEMELDET)
   const salonLuecke = ustMonate.filter((m) => m.salonFehlt && !m.salonNachgemeldet);
@@ -147,24 +143,27 @@ export async function ladeFinanzStart(): Promise<FinanzStart> {
     salonNachmeldung,
   };
 
-  // ── USt-Plan: je Monat bezahlt / gemeldet / geschätzt, dazu was noch offen ist ──
-  const vaBy = new Map(ustPosten.filter((x) => x.art === "ust_va").map((x) => [x.zeitraum, x]));
+  // ── USt-Plan: je Monat bezahlt / gemeldet / berechnet, dazu was noch offen ist ──
+  // Einheitlicher Stand aus ladeUstMonate (m.stand) — dieselben Werte wie Vorauszahlungen, Liquidität,
+  // Einnahmen & Ausgaben. Laufender Monat: Prognose der Liquiditätsvorschau (gleicher Betrag wie dort),
+  // nur ohne Prognose-Event die Hochrechnung des bisherigen Monats.
   const tagHeute = Number(heute.slice(8, 10));
   const tageImMonat = new Date(Date.UTC(jahr, Number(aktMonat.slice(5)), 0)).getUTCDate();
+  const prognoseUst = new Map(p.ereignisse.filter((x) => x.steuer === "ust" && x.ustMonat).map((x) => [x.ustMonat!, -x.betrag]));
   const planMonate: FinanzStart["ustPlan"]["monate"] = ustMonate.map((m) => {
-    const x = vaBy.get(m.monat);
-    const vz = x?.richtung === "erstattung" ? -1 : 1;
-    const fae = x?.faellig_am?.slice(0, 10) ?? faellig(m.monat);
-    if (x && Number(x.ist_betrag) !== 0)
-      return { monat: m.monat, betrag: r0(vz * Number(x.ist_betrag)), status: vz < 0 ? "erstattet" : "bezahlt", faellig: fae, datum: x.bezahlt_am?.slice(0, 10) ?? null, bisher: null, detail: null };
-    if (x && Number(x.soll_betrag) !== 0 && !x.soll_schaetzung)
-      return { monat: m.monat, betrag: r0(vz * Number(x.soll_betrag)), status: "gemeldet", faellig: fae, datum: null, bisher: null, detail: null };
-    if (m.laufend) {
+    const st = m.stand;
+    if (st.status === "bezahlt" || st.status === "erstattet")
+      return { monat: m.monat, betrag: st.betrag, status: st.status, faellig: st.faellig, datum: st.datum, bisher: null, detail: null };
+    if (st.status === "gemeldet")
+      return { monat: m.monat, betrag: st.betrag, status: "gemeldet", faellig: st.faellig, datum: null, bisher: null, detail: null };
+    if (st.status === "laufend") {
+      const prog = prognoseUst.get(m.monat);
+      if (prog !== undefined) return { monat: m.monat, betrag: r0(prog), status: "laufend", faellig: st.faellig, datum: null, bisher: m.berechnet, detail: null };
       // Umsatz-USt auf den ganzen Monat hochrechnen; Vorsteuer/EUSt wie bisher gebucht (vorsichtig = eher zu hoch)
       const ustHoch = r0((m.ust * tageImMonat) / Math.max(1, tagHeute));
-      return { monat: m.monat, betrag: ustHoch - m.vorsteuer - m.eust, status: "laufend", faellig: fae, datum: null, bisher: m.berechnet, detail: { ust: ustHoch, vorsteuer: m.vorsteuer, eust: m.eust } };
+      return { monat: m.monat, betrag: ustHoch - m.vorsteuer - m.eust, status: "laufend", faellig: st.faellig, datum: null, bisher: m.berechnet, detail: { ust: ustHoch, vorsteuer: m.vorsteuer, eust: m.eust } };
     }
-    return { monat: m.monat, betrag: m.berechnet, status: "geschaetzt", faellig: fae, datum: null, bisher: null, detail: { ust: m.ust, vorsteuer: m.vorsteuer, eust: m.eust } };
+    return { monat: m.monat, betrag: st.betrag, status: "geschaetzt", faellig: st.faellig, datum: null, bisher: null, detail: { ust: m.ust, vorsteuer: m.vorsteuer, eust: m.eust } };
   });
   const salonPosten = ustPosten.find((x) => x.art === "ust_nachzahlung" && x.zeitraum === SALON_NACHMELDUNG_ZEITRAUM);
   const offenPlan: FinanzStart["ustPlan"]["offen"] = planMonate

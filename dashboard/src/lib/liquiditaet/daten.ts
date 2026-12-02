@@ -34,7 +34,7 @@ import {
 } from "./rechnung";
 import { debtBucket } from "@/lib/order-debt";
 import type { OrderStatus } from "@/lib/types";
-import { SALON_KONTO, SALON_NICHT_GEMELDET, eustZeitraum } from "@/lib/steuer/ust-monate";
+import { SALON_KONTO, SALON_NICHT_GEMELDET, eustZeitraum, ladeUstMonate } from "@/lib/steuer/ust-monate";
 
 type Sb = ReturnType<typeof createServiceClient>;
 
@@ -213,6 +213,17 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
   }
 
   // ── Steuern ──
+  // Einheitlicher USt-Stand (dieselbe Quelle wie Startseite/Vorauszahlungen); Fehler → Ø-Modell wie bisher
+  const ustJahre = [Number(heute.slice(0, 4))];
+  if (Number(heute.slice(5, 7)) <= 2) ustJahre.unshift(ustJahre[0] - 1);
+  const ustStand: Record<string, { betrag: number; status: string }> = {};
+  for (const j of ustJahre) {
+    const monate = await ladeUstMonate(j, sb).catch((err) => {
+      console.error("[liquiditaet] USt-Stand", err);
+      return [];
+    });
+    for (const m of monate) ustStand[m.monat] = { betrag: m.stand.betrag, status: m.stand.status };
+  }
   const eustBezahlt: Record<string, number> = {};
   // Je USt-Monat der Zollrechnung (wie der Steuerberater bucht), nicht je Abbuchungsmonat
   for (const t of tx) if (t.kategorie === "st_eust") { const m = eustZeitraum({ booking_date: t.booking_date, steuer_split: t.steuer_split ?? null }); eustBezahlt[m] = (eustBezahlt[m] ?? 0) - t.amount; }
@@ -387,6 +398,7 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
     zahlungenUnterwegs,
     verschiebungen,
     steuern: {
+      ustStand,
       ustHistorie,
       ustErledigtBis: ustPosten.at(-1)?.zeitraum ?? null,
       eustBezahlt,
