@@ -9,8 +9,9 @@ import {
   cronShopifyLinkSync,
 } from "@/lib/cron-tasks";
 
-// Hobby plan timeout = 60s. If you upgrade to Pro you can bump this.
-export const maxDuration = 60;
+// Vercel Pro: bis 300 s. Mit 60 s wurde der Kollektions-Abgleich (seit Black Week ~60 s allein) ab dem
+// 16.11.2026 jede Nacht abgebrochen → shopify_collection_sales blieb auf dem 15.11. stehen.
+export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
@@ -34,10 +35,10 @@ export async function GET(req: NextRequest) {
   const results: Record<string, unknown> = { startedAt };
 
   // Ordered by importance; each task is bounded so the whole run fits into
-  // the 60s function limit. If we still approach the limit, remaining tasks
+  // the function limit (maxDuration). If we still approach the limit, remaining tasks
   // are skipped and reported instead of the route dying mid-task (which is
   // exactly what silently killed the nightly sync before this fix).
-  const TIME_BUDGET_MS = 45_000;
+  const TIME_BUDGET_MS = 240_000;
   const overBudget = () => Date.now() - startedMs > TIME_BUDGET_MS;
 
   if (!skip.includes("refunds")) {
