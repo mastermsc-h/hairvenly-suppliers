@@ -37,6 +37,51 @@ export function dedupeBase(r: Pick<BankRow, "booking_date" | "amount" | "purpose
   return `${r.booking_date}|${Math.round(r.amount * 100)}|${text.slice(0, 60)}`;
 }
 
+/**
+ * Verwendungszweck ohne BIC-Schreibweise. Die Sparkasse liefert denselben Umsatz am Buchungstag mit
+ * „… 0300001 IBAN:DE… BIC:OLBODEH2XXX …" und am Folgetag mit „… 0300001:OLBODEH2XXX IBAN:DE… …" —
+ * dedupeBase() sah zwei Umsätze (Miete Nov./Dez. 2026 doppelt, gefunden 02.12.2026).
+ */
+export function normZweck(p: string | null | undefined): string {
+  return (p ?? "")
+    .replace(/BIC:?\s*[A-Z0-9]{8,11}/gi, " ")
+    .replace(/:[A-Z0-9]{8,11}(?=\s+IBAN)/g, " ")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+/** Inhalts-Schlüssel (Konto, Tag, Cent, Zweck ohne BIC) — erkennt denselben Umsatz in anderer Schreibweise. */
+export function inhaltsKey(r: Pick<BankRow, "account_iban" | "booking_date" | "amount" | "purpose" | "counterparty_name">): string {
+  return [r.account_iban ?? "", r.booking_date, Math.round(r.amount * 100), normZweck(r.purpose) || norm(r.counterparty_name)].join("|");
+}
+
+/**
+ * Welche neuen Zeilen sind inhaltlich schon vorhanden? Mehrfach-Umsätze bleiben erhalten:
+ * je Inhalts-Schlüssel werden nur so viele übersprungen, wie es schon gibt — bevorzugt
+ * die, deren exakter dedupe_key schon existiert (die verwirft der Upsert ohnehin).
+ */
+export function schonVorhanden(
+  neu: { key: string; inhalt: string }[],
+  bestand: { key: string; inhalt: string }[],
+): Set<number> {
+  const vorhandenKeys = new Set(bestand.map((b) => b.key));
+  const anzahl = new Map<string, number>();
+  for (const b of bestand) anzahl.set(b.inhalt, (anzahl.get(b.inhalt) ?? 0) + 1);
+  const gruppen = new Map<string, number[]>();
+  neu.forEach((n, i) => gruppen.set(n.inhalt, [...(gruppen.get(n.inhalt) ?? []), i]));
+  const skip = new Set<number>();
+  for (const [inhalt, idx] of gruppen) {
+    let zuSkippen = Math.min(anzahl.get(inhalt) ?? 0, idx.length);
+    // zuerst die mit schon existierendem Schlüssel, dann die übrigen
+    for (const i of [...idx.filter((i) => vorhandenKeys.has(neu[i].key)), ...idx.filter((i) => !vorhandenKeys.has(neu[i].key))]) {
+      if (zuSkippen <= 0) break;
+      skip.add(i);
+      zuSkippen--;
+    }
+  }
+  return skip;
+}
+
 /** Schlüssel pro Zeile inkl. Laufindex für exakte Duplikate innerhalb eines Abrufs. */
 export function dedupeKeys(rows: BankRow[]): string[] {
   const seen = new Map<string, number>();

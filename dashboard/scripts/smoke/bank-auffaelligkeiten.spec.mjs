@@ -1,0 +1,125 @@
+/**
+ * SMOKE-TEST: Auffälligkeiten auf den Konten (src/lib/bank/auffaelligkeiten.ts) +
+ * Import-Sperre gegen doppelte Umsätze in anderer BIC-Schreibweise (src/lib/bank/rows.ts).
+ * KERN-INVARIANTEN:
+ *  - echte Probleme werden gemeldet (Rücklastschrift, Mahnung, doppelte Miete, Konto im Minus …)
+ *  - Routine wird NICHT gemeldet (wiederkehrende 500-€-Kartenzahlungen, schwankende Versandkosten,
+ *    Finanzamt, Überträge zwischen eigenen Konten)
+ *  - Import überspringt denselben Umsatz in anderer Schreibweise, behält aber echte Mehrfach-Umsätze.
+ * Echte Fälle: Miete Reifen Plate Nov./Dez. 2026, AOK-Rücklastschrift 05/2026, WSG-Mahnung 10/2026.
+ * Run:  node scripts/smoke/bank-auffaelligkeiten.spec.mjs
+ */
+import { readFileSync } from "fs";
+import ts from "typescript";
+const tr = (p) => ts.transpileModule(readFileSync(p, "utf8"), { compilerOptions: { module: "ESNext", target: "ES2022" } }).outputText;
+const load = (p) => import("data:text/javascript;base64," + Buffer.from(tr(p)).toString("base64"));
+const A = await load("src/lib/bank/auffaelligkeiten.ts");
+const R = await load("src/lib/bank/rows.ts");
+
+let pass = 0, fail = 0; const fails = [];
+const check = (n, a, e) => { const x = JSON.stringify(a), y = JSON.stringify(e); if (x === y) pass++; else { fail++; fails.push(`[X] ${n}: erwartet ${y}, bekam ${x}`); } };
+
+const SPK = "DE55290501010084626019", TARGO = "DE21300209005360977267";
+let n = 0;
+const tx = (d, amount, name, purpose = "", kategorie = null, konto = SPK) => ({ id: `00000000-0000-0000-0000-${String(++n).padStart(12, "0")}`, account_iban: konto, booking_date: d, amount, counterparty_name: name, purpose, posting_text: null, kategorie });
+const opts = (extra = {}) => ({ heute: "2026-12-02", berlinStunde: 8, jetztMs: Date.parse("2026-12-02T07:00:00Z"), letzterAbruf: null, salden: [], ...extra });
+const regeln = (txs, o = opts()) => A.pruefeKonten(txs, o).map((w) => w.regel).sort();
+
+// Echte Zwecke der doppelt eingelesenen Miete (Sparkasse, 01./02.12.2026)
+const MIETE_A = "AUSFÜHRUNG DAUERAUFTRAG     AUFTRAGSNUMMER 0300001 IBAN:DE30280200504660658800       BIC:OLBODEH2XXX MIETE FUER DIE LADENFLAECHE HANS-BOECKLER-STR. 60";
+const MIETE_B = "AUSFÜHRUNG DAUERAUFTRAG     AUFTRAGSNUMMER 0300001:OLBODEH2XXX IBAN:DE30280200504660658800 MIETE FUER DIE LADENFLAECHE HANS-BOECKLER-STR. 60";
+
+check("normZweck gleich (rows)", R.normZweck(MIETE_A) === R.normZweck(MIETE_B), true);
+check("normZweck gleich (auffaelligkeiten)", A.normZweck(MIETE_A) === A.normZweck(MIETE_B), true);
+check("normZweck trennt andere Aufträge", R.normZweck(MIETE_A) === R.normZweck(MIETE_A.replace("0300001", "0300002")), false);
+
+// ── Import-Sperre ──
+const row = (purpose, amount = -3439.1) => ({ booking_date: "2026-12-01", value_date: null, amount, currency: "EUR", counterparty_name: "REIFEN PLATE", counterparty_iban: null, purpose, posting_text: null, end_to_end_ref: null, account_iban: SPK });
+{
+  const bestand = [{ key: "k-alt#1", inhalt: R.inhaltsKey(row(MIETE_A)) }];
+  check("Miete in anderer Schreibweise wird übersprungen", [...R.schonVorhanden([{ key: "k-neu#1", inhalt: R.inhaltsKey(row(MIETE_B)) }], bestand)], [0]);
+  check("Neuer Umsatz bleibt", [...R.schonVorhanden([{ key: "x#1", inhalt: R.inhaltsKey(row("ANDERER ZWECK")) }], bestand)], []);
+  // Kundin überweist zweimal identisch; einer ist schon da → genau einer wird übersprungen, und zwar der mit vorhandenem Schlüssel
+  const k = R.inhaltsKey(row("Bestellung 29301", 120));
+  check("Mehrfach-Umsatz: nur der vorhandene wird übersprungen",
+    [...R.schonVorhanden([{ key: "b#1", inhalt: k }, { key: "b#2", inhalt: k }], [{ key: "b#1", inhalt: k }])], [0]);
+  check("Ohne Bestand nichts überspringen", [...R.schonVorhanden([{ key: "c#1", inhalt: k }], [])], []);
+}
+
+// ── Doppelte Abbuchung ──
+check("Miete doppelt (BIC-Schreibweise) → rot", regeln([
+  tx("2026-11-02", -3439.1, "REIFEN PLATE ANNA PLATE GMBH U CO. KG", MIETE_A, "aus_miete"),
+  tx("2026-12-01", -3439.1, "REIFEN PLATE ANNA PLATE GMBH U CO. KG", MIETE_A, "aus_miete"),
+  tx("2026-12-01", -3439.1, "REIFEN PLATE ANNA PLATE GMBH U CO. KG", MIETE_B, "aus_miete"),
+]), ["doppelt"]);
+check("Miete einmal im Monat → nichts", regeln([
+  tx("2026-11-02", -3439.1, "REIFEN PLATE", MIETE_A, "aus_miete"),
+  tx("2026-12-01", -3439.1, "REIFEN PLATE", MIETE_A, "aus_miete"),
+]), []);
+{
+  const karte = (d, t) => tx(d, -500, "Landesbank Hessen-Thüringen", `${d}T${t}Debitk.0 2029-12 Zahl.System VISA Debit`, "aus_karte");
+  check("Wiederkehrende 500-€-Kartenzahlungen → nichts", regeln([
+    karte("2026-10-20", "10.01"), karte("2026-10-27", "11.02"), karte("2026-11-03", "12.03"), karte("2026-11-10", "13.04"),
+    karte("2026-11-17", "15.24"), karte("2026-11-18", "14.25"), karte("2026-11-20", "11.30"), karte("2026-11-20", "19.35"),
+    karte("2026-11-23", "09.42"), karte("2026-11-30", "15.19"), karte("2026-11-30", "15.45"),
+  ]), []);
+}
+check("Zwei gleiche Zahlungen an neuen Empfänger → rot", regeln([
+  tx("2026-11-28", -850, "Handwerker Müller", "Rechnung 4711", "aus_sonstige"),
+  tx("2026-11-30", -850, "Handwerker Müller", "Rechnung 4711 Zahlung", "aus_sonstige"),
+]), ["doppelt"]);
+check("Überträge eigene Konten nie doppelt", regeln([
+  tx("2026-11-28", -15000, "Hairvenly", "Umbuchung", "umbuchung_gehalt"),
+  tx("2026-11-30", -15000, "Hairvenly", "Umbuchung", "umbuchung_gehalt"),
+]), []);
+
+// ── Schlüsselwörter ──
+check("Rücklastschrift mangels Deckung → rot", regeln([tx("2026-11-25", 8179, "AOK Bremen/Bremerhaven", "RUECKLASTSCHRIFT MANGELS DECKUNG Beitraege", "aus_sozialversicherung", TARGO)]), ["rueckbuchung"]);
+check("2. Mahnung → rot", regeln([tx("2026-11-25", -3417.99, "WSG Bremen PartmbB", "2. Mahnung / Belegnr.. 1214,1216", "aus_steuerberater")]), ["mahnung"]);
+check("Pfändungshinweis → rot", regeln([tx("2026-11-25", 0, null, "GESICHERTER BETRAG PFÄNDUNG       2.496,56", "info")]), ["mahnung"]);
+check("Überziehungszinsen → gelb", regeln([tx("2026-11-30", -12.4, "Sparkasse", "Sollzinsen 4. Quartal", "aus_bank")]), ["zinsen"]);
+check("Normale Lastschrift → nichts", regeln([tx("2026-11-25", -77.35, "Telekom", "Rechnung November", "aus_telefon")]), []);
+
+// ── Betragsprüfungen ──
+{
+  const wella = (d, a) => tx(d, a, "Wella Germany GmbH", "Rechnung", "aus_material");
+  check("Ungewöhnlich hoch → gelb", regeln([wella("2026-06-01", -420), wella("2026-08-01", -390), wella("2026-10-01", -450), wella("2026-11-28", -3430.88)]), ["ungewoehnlich_hoch"]);
+  check("Normale Schwankung → nichts", regeln([wella("2026-06-01", -420), wella("2026-08-01", -390), wella("2026-10-01", -450), wella("2026-11-28", -610)]), []);
+  const dhl = (d, a) => tx(d, a, "DHL AG", "Versand", "aus_versand");
+  check("Versandkosten schwanken → nichts", regeln([dhl("2026-09-01", -300), dhl("2026-10-01", -320), dhl("2026-11-01", -310), dhl("2026-11-28", -3945)]), []);
+}
+check("Neuer Empfänger großer Betrag → gelb", regeln([tx("2026-11-29", -4800, "Unbekannte GmbH", "Rechnung 1", "aus_sonstige")]), ["neuer_empfaenger"]);
+check("Finanzamt (neu, groß) → nichts", regeln([tx("2026-11-29", -21600, "Finanzkasse in LHK Bremen", "UMS.ST OKT.26", "st_ust")]), []);
+check("Lieferant (eigene Prüfung) → nichts", regeln([tx("2026-11-29", -40000, "JUANCHENG COUNTY", "INVOICE", "aus_wareneinkauf")]), []);
+
+// ── Zustände ──
+check("Konto im Minus → rot", regeln([], opts({ salden: [{ iban: SPK, saldo: -120 }, { iban: "PAYPAL", saldo: -5 }] })), ["saldo_negativ"]);
+{
+  const lohn = (d, a) => tx(d, a, "Mitarbeiter", "Lohn", "aus_personal", TARGO);
+  const o = opts({ heute: "2026-12-20", jetztMs: Date.parse("2026-12-20T07:00:00Z"), salden: [{ iban: TARGO, saldo: 3000 }] });
+  check("Gehaltskonto knapp (ab 15.) → rot", regeln([lohn("2026-11-28", -38000), lohn("2026-12-05", -2000)], o), ["gehaltskonto_knapp"]);
+  check("Gehaltskonto reicht → nichts", regeln([lohn("2026-11-28", -38000)], { ...o, salden: [{ iban: TARGO, saldo: 45000 }] }), []);
+  check("Gehaltskonto vor dem 15. → nichts", regeln([lohn("2026-11-28", -38000)], { ...o, heute: "2026-12-10" }), []);
+}
+{
+  const shop = (d) => tx(d, 9000, "SHOPIFY", "SHOPIFY", "ein_shop");
+  const reihe = ["2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24"].map(shop);
+  check("Shop-Auszahlungen seit 8 Tagen aus → rot", A.pruefeKonten(reihe, opts()).map((w) => `${w.regel}:${w.stufe}`), ["shopify_fehlt:rot"]);
+  check("Shop-Auszahlung gestern → nichts", regeln([...reihe, shop("2026-12-01")]), []);
+}
+check("Bank-Abruf tagsüber 3 Std. alt → gelb", A.pruefeKonten([], opts({ berlinStunde: 14, jetztMs: Date.parse("2026-12-02T13:00:00Z"), letzterAbruf: "2026-12-02T10:00:00Z" })).map((w) => `${w.regel}:${w.stufe}`), ["abruf_alt:gelb"]);
+check("Bank-Abruf nachts 8 Std. alt → nichts", regeln([], opts({ berlinStunde: 6, jetztMs: Date.parse("2026-12-02T05:00:00Z"), letzterAbruf: "2026-12-01T21:00:00Z" })), []);
+check("Bank-Abruf 30 Std. alt → rot", A.pruefeKonten([], opts({ letzterAbruf: "2026-12-01T01:00:00Z" })).map((w) => `${w.regel}:${w.stufe}`), ["abruf_alt:rot"]);
+
+// ── Reihenfolge + Schlüssel ──
+{
+  const res = A.pruefeKonten([
+    tx("2026-11-29", -4800, "Unbekannte GmbH", "Rechnung 1", "aus_sonstige"),
+    tx("2026-11-25", 8179, "AOK", "RUECKLASTSCHRIFT", "aus_sozialversicherung", TARGO),
+  ], opts());
+  check("Rot vor gelb", res.map((w) => w.stufe), ["rot", "gelb"]);
+  check("Schlüssel-Format passt zur Abhak-Aktion", res.every((w) => /^[a-z_0-9]+:[0-9a-f-]{36}$/i.test(w.schluessel)), true);
+}
+
+if (fail) { console.error(fails.join("\n")); console.error(`\nFAIL: ${fail} / ${pass + fail}`); process.exit(1); }
+console.log(`PASS: ${pass} / ${pass + fail}`);

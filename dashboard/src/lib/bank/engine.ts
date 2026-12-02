@@ -2,7 +2,7 @@
 // sowohl vom Worker-Endpoint (ohne User-Session) als auch aus Server Actions
 // (nach requireFeature-Check) aufgerufen wird.
 import { createServiceClient } from "@/lib/supabase/server";
-import { dedupeKeys, type BankRow } from "./rows";
+import { dedupeKeys, inhaltsKey, schonVorhanden, type BankRow } from "./rows";
 import { runKategorisierung } from "./kategorien-engine";
 import { lieferantenZahlungenAbgleichen } from "./lieferanten-zahlungen";
 import { verdaechtigeZahlungen } from "./zahlungs-pruefung";
@@ -143,13 +143,43 @@ export async function ingestBankRows(
   if (rows.length === 0) return { received: 0, inserted: 0 };
   const sb = createServiceClient();
   const keys = dedupeKeys(rows);
-  const records = rows.map((r, i) => ({
-    dedupe_key: keys[i],
-    source,
-    ...r,
-    match_status: r.amount > 0 ? "pending" : r.amount < 0 ? "debit" : "ignored",
-    raw: raws?.[i] ?? null,
-  }));
+  // Denselben Umsatz in anderer Schreibweise (BIC vor/nach IBAN) nicht ein zweites Mal anlegen
+  const tage = [...new Set(rows.map((r) => r.booking_date))];
+  const bestand: { key: string; inhalt: string }[] = [];
+  for (let i = 0; i < tage.length; i += 60) {
+    for (let von = 0; ; von += 1000) {
+      const { data, error } = await sb
+        .from("bank_transactions")
+        .select("dedupe_key, account_iban, booking_date, amount, purpose, counterparty_name")
+        .in("booking_date", tage.slice(i, i + 60))
+        .order("id")
+        .range(von, von + 999);
+      if (error) throw new Error(`Import-Vorprüfung fehlgeschlagen: ${error.message}`);
+      for (const b of data ?? []) {
+        bestand.push({
+          key: String(b.dedupe_key),
+          inhalt: inhaltsKey({
+            account_iban: b.account_iban as string | null,
+            booking_date: String(b.booking_date).slice(0, 10),
+            amount: Number(b.amount),
+            purpose: b.purpose as string | null,
+            counterparty_name: b.counterparty_name as string | null,
+          }),
+        });
+      }
+      if (!data || data.length < 1000) break;
+    }
+  }
+  const skip = schonVorhanden(rows.map((r, i) => ({ key: keys[i], inhalt: inhaltsKey(r) })), bestand);
+  const records = rows
+    .map((r, i) => ({
+      dedupe_key: keys[i],
+      source,
+      ...r,
+      match_status: r.amount > 0 ? "pending" : r.amount < 0 ? "debit" : "ignored",
+      raw: raws?.[i] ?? null,
+    }))
+    .filter((_, i) => !skip.has(i));
   let inserted = 0;
   for (let i = 0; i < records.length; i += 200) {
     const chunk = records.slice(i, i + 200);
