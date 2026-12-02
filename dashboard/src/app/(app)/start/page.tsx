@@ -26,7 +26,9 @@ import { IgAnfragenWidget, WerbungWidget, InstagramWidget, TotesKapitalWidget, A
 import { ladeHalo } from "@/lib/marketing-extern";
 import MarketingWidget from "../marketing/marketing-widget";
 import { AktionenWidget, AufgabenWidget, IdeenWidget, MeilensteineWidget, NotizenWidget, PfeilerWidget, PhilosophieWidget } from "./widgets-eintraege";
-import ZahlungsWarnungen from "../zahlungs-warnungen";
+import { ZahlungsWarnKachel } from "../zahlungs-warn-widget";
+import { ladeZahlungsWarnungen } from "@/lib/bank/zahlungs-pruefung";
+import { createServiceClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Start · Hairvenly" };
@@ -97,6 +99,7 @@ export default async function StartPage() {
     inhalte.besucher = warte(<Mit lade={ladeBesucher}>{(d) => <BesucherWidget d={d} />}</Mit>);
     inhalte.pflichten = warte(<Mit lade={() => ladePflichten(30)}>{(d) => <PflichtenWidget d={d} />}</Mit>);
     inhalte.liquiditaet = warte(<Mit lade={ladeLiquiditaet}>{(d) => <LiquiditaetWidget d={d} />}</Mit>);
+    inhalte.zahlwarn = warte(<Mit lade={() => ladeZahlungsWarnungen(createServiceClient())}>{(d) => <ZahlungsWarnKachel warnungen={d.offen} />}</Mit>);
     inhalte.gewerbe = warte(<Mit lade={ladeGewerbe}>{(d) => <GewerbeWidget d={d} />}</Mit>);
     inhalte.steuerkasse = warte(<Mit lade={() => ladeSteuerKasse()}>{(d) => <SteuerKasseWidget d={d} />}</Mit>);
     inhalte.marketing = warte(<Mit lade={ladeHalo}>{(d) => <MarketingWidget d={d} />}</Mit>);
@@ -108,7 +111,6 @@ export default async function StartPage() {
       erlaubt={erlaubt}
       gespeichert={gespeichert}
       inhalte={inhalte}
-      warnung={finanzen && profile.is_admin ? <ZahlungsWarnungen className="mb-4" /> : undefined}
     />
   );
 }

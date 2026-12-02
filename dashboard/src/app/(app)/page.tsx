@@ -22,6 +22,7 @@ import NotesCell from "./notes-cell";
 import SupplierProfile from "./supplier-profile";
 import StatusDropdown from "./orders/[id]/status-dropdown";
 import OpenAmount from "./open-amount";
+import ZahlungsWarnungen from "./zahlungs-warnungen";
 import { sumOpen } from "@/lib/order-debt";
 import { ladeRatenTermine } from "@/lib/liquiditaet/daten";
 import { VolumeChart, DebtChart } from "./charts";
@@ -174,6 +175,9 @@ export default async function DashboardPage() {
           )}
         </Link>
       </header>
+
+      {/* Verdächtige Lieferantenzahlungen — klein, ausklappbar */}
+      {!isSupplierRole && profile.is_admin && hasFeature(profile, "finances") && <ZahlungsWarnungen kompakt />}
 
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Stat

@@ -26,7 +26,7 @@ export default async function FinanceOverviewPage() {
 
   return (
     <>
-    {profile.is_admin && <ZahlungsWarnungen className="max-w-5xl mx-auto px-4 md:px-8 pt-4 md:pt-8 -mb-2 md:-mb-4" />}
+    {profile.is_admin && <ZahlungsWarnungen kompakt className="max-w-5xl mx-auto px-4 md:px-8 pt-4 md:pt-8 -mb-2 md:-mb-4" />}
     <FinanceOverview
       locale={locale}
       initialJahr={jahr}

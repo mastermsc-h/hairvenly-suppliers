@@ -7,8 +7,7 @@ import ReactGridLayout, { useContainerWidth, verticalCompactor, type Compactor, 
 import "react-grid-layout/css/styles.css";
 import {
   Activity, BadgePercent, CheckSquare, Compass, Eye, EyeOff, Flag, Gauge, Globe2, Camera, Newspaper, Repeat, Smile, Sprout, Images, CloudSun, CloudLightning, Inbox, Target, Megaphone, PackageX, HeartPulse, Lightbulb, MessageSquare,
-  MousePointerClick, Landmark, Clapperboard, Briefcase, Stamp, RotateCcw, Settings2, SlidersHorizontal, Zap, ShoppingBag, StickyNote, TrendingUp, Wallet, Waves, Check, GripVertical, BrainCircuit,
-} from "lucide-react";
+  MousePointerClick, Landmark, Clapperboard, Briefcase, Stamp, RotateCcw, Settings2, SlidersHorizontal, Zap, ShoppingBag, StickyNote, TrendingUp, Wallet, Waves, Check, GripVertical, BrainCircuit, ShieldAlert } from "lucide-react";
 import { cockpitLayoutZuruecksetzen, speichereCockpitLayout } from "@/lib/actions/cockpit";
 import { Plus, X } from "lucide-react";
 import { KACHEL_STILE, MIN_GROESSE, RASTER_FAKTOR, STANDARD_LAYOUT, WIDGETS, type CockpitLayout, type KachelStil, type LayoutItem } from "@/lib/cockpit/typen";
@@ -19,11 +18,14 @@ const ICONS: Record<string, React.ComponentType<{ size?: number }>> = {
   hi: BrainCircuit,
   lage: Activity, umsatz: TrendingUp, chats: MessageSquare, hy: HeartPulse, aufgaben: CheckSquare, pflichten: Wallet,
   shopify: ShoppingBag, besucher: MousePointerClick, notizen: StickyNote, ideen: Lightbulb, pfeiler: Gauge,
-  meilensteine: Flag, ausland: Globe2, toteskapital: PackageX, marketing: Megaphone, instagram: Camera, sturm: CloudLightning, newsletter: Newspaper, routinen: Repeat, hailey: Smile, pflanze: Sprout, polaroid: Images, wetter: CloudSun, iganfragen: Inbox, werbung: Target, aktionen: BadgePercent, steuerkasse: Landmark, kanaele: Clapperboard, gewerbe: Briefcase, team: Stamp, philosophie: Compass, liquiditaet: Waves,
+  meilensteine: Flag, ausland: Globe2, toteskapital: PackageX, marketing: Megaphone, instagram: Camera, sturm: CloudLightning, newsletter: Newspaper, routinen: Repeat, hailey: Smile, pflanze: Sprout, polaroid: Images, wetter: CloudSun, iganfragen: Inbox, werbung: Target, aktionen: BadgePercent, steuerkasse: Landmark, kanaele: Clapperboard, gewerbe: Briefcase, team: Stamp, philosophie: Compass, liquiditaet: Waves, zahlwarn: ShieldAlert,
 };
 
 /** Fenster ohne sichtbaren Rahmen: die Form gibt der Inhalt (Figur, Pflanze, Fotos, Kreis, Zeitung). */
 const FREI = new Set(["hailey", "pflanze", "polaroid", "wetter"]);
+
+/** Neue Fenster, die in gespeicherten Anordnungen oben statt unten erscheinen (Warnungen). */
+const NEU_OBEN = new Set(["zahlwarn"]);
 
 const SPALTEN = 12;
 /** Feines Raster: 10-px-Zeilen ohne senkrechten Rand. Der sichtbare Abstand nach unten entsteht,
@@ -115,6 +117,13 @@ function baueLayout(gespeichert: CockpitLayout | null, erlaubt: string[]): { ite
   const items = [...basis];
   for (const std of STANDARD_LAYOUT) {
     if (!ok.has(std.i) || da.has(std.i) || aus.includes(std.i)) continue;
+    if (gespeichert && NEU_OBEN.has(std.i)) {
+      // Wichtige neue Fenster nicht unten verstecken: oben einfügen, alles andere rutscht runter
+      for (const it of items) it.y += std.h;
+      items.unshift({ ...std, x: 0, y: 0 });
+      unten += std.h;
+      continue;
+    }
     items.push({ ...std, x: 0, y: unten });
     unten += std.h;
   }
@@ -213,11 +222,9 @@ function gruss(stunde: number) {
 }
 
 export default function CockpitGrid({
-  name, erlaubt, gespeichert, inhalte, warnung,
+  name, erlaubt, gespeichert, inhalte,
 }: {
   name: string;
-  /** Feste Warnung über den Fenstern (z. B. verdächtige Lieferantenzahlungen) */
-  warnung?: React.ReactNode;
   erlaubt: string[];
   gespeichert: CockpitLayout | null;
   inhalte: Record<string, React.ReactNode>;
@@ -428,8 +435,6 @@ export default function CockpitGrid({
           </div>
         </div>
       )}
-
-      {warnung}
 
       <div ref={containerRef}>
         {!mounted ? (

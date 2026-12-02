@@ -137,7 +137,7 @@ export default async function OrdersPage() {
         </div>
       </header>
 
-      {zeigeZahlungsWarnungen && <ZahlungsWarnungen />}
+      {zeigeZahlungsWarnungen && <ZahlungsWarnungen kompakt />}
 
       {list.length === 0 && (
         <div className="bg-white rounded-2xl border border-neutral-200 p-12 text-center text-neutral-500 text-sm">

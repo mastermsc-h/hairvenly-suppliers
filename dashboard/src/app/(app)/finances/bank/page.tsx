@@ -13,7 +13,7 @@ export default async function BankPage() {
   const data = await fetchKontoumsaetze(jahr);
   return (
     <>
-      {profile.is_admin && <ZahlungsWarnungen className="max-w-6xl mx-auto px-4 md:px-8 pt-4 md:pt-8 -mb-2 md:-mb-4" />}
+      {profile.is_admin && <ZahlungsWarnungen kompakt className="max-w-6xl mx-auto px-4 md:px-8 pt-4 md:pt-8 -mb-2 md:-mb-4" />}
       <Kontoumsaetze initialJahr={jahr} initialMonat={new Date().getMonth() + 1} initial={data} />
     </>
   );
