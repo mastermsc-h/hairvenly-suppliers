@@ -96,7 +96,7 @@ export default function WizardForm({ suppliers, catalogs, locale, stockSheetId }
   const [budgetKg, setBudgetKg] = useState("20");
   const [generating, setGenerating] = useState(false);
   const [genStatus, setGenStatus] = useState("");
-  const [suggestionMeta, setSuggestionMeta] = useState<{ title: string; budgetKg: number; usedKg: number } | null>(null);
+  const [suggestionMeta, setSuggestionMeta] = useState<{ title: string; budgetKg: number; usedKg: number; top7Kg?: number; top7midKg?: number; fullKg?: number } | null>(null);
 
   // Cart-Box auf Desktop bündig zur "Farbe & Menge"-Box ausrichten
   const stepsAboveRef = useRef<HTMLDivElement>(null);
@@ -166,7 +166,7 @@ export default function WizardForm({ suppliers, catalogs, locale, stockSheetId }
     if (sup) {
       getSuggestionMeta(sup.name).then((meta) => {
         if (meta.title) {
-          setSuggestionMeta({ title: meta.title, budgetKg: meta.budgetKg ?? 0, usedKg: meta.usedKg ?? 0 });
+          setSuggestionMeta({ title: meta.title, budgetKg: meta.budgetKg ?? 0, usedKg: meta.usedKg ?? 0, top7Kg: meta.top7Kg, top7midKg: meta.top7midKg, fullKg: meta.fullKg });
           setBudgetKg(String(meta.budgetKg ?? 20));
         }
       }).catch(() => {
@@ -481,7 +481,7 @@ export default function WizardForm({ suppliers, catalogs, locale, stockSheetId }
   const loadMeta = async () => {
     const meta = await getSuggestionMeta(selectedSupplier?.name ?? "");
     if (meta.title) {
-      setSuggestionMeta({ title: meta.title, budgetKg: meta.budgetKg ?? 0, usedKg: meta.usedKg ?? 0 });
+      setSuggestionMeta({ title: meta.title, budgetKg: meta.budgetKg ?? 0, usedKg: meta.usedKg ?? 0, top7Kg: meta.top7Kg, top7midKg: meta.top7midKg, fullKg: meta.fullKg });
     }
   };
 
@@ -635,7 +635,7 @@ export default function WizardForm({ suppliers, catalogs, locale, stockSheetId }
                         setGenStatus("Fertig! Wird importiert...");
                         const meta = await getSuggestionMeta(selectedSupplier?.name ?? "");
                         if (meta.title) {
-                          setSuggestionMeta({ title: meta.title, budgetKg: meta.budgetKg ?? 0, usedKg: meta.usedKg ?? 0 });
+                          setSuggestionMeta({ title: meta.title, budgetKg: meta.budgetKg ?? 0, usedKg: meta.usedKg ?? 0, top7Kg: meta.top7Kg, top7midKg: meta.top7midKg, fullKg: meta.fullKg });
                         }
                         handleImport();
                         return;
@@ -686,6 +686,69 @@ export default function WizardForm({ suppliers, catalogs, locale, stockSheetId }
               </button>
             </div>
           </div>
+
+          {/* ── Budget-Strategie-Regler ──────────────────────────────
+              Schieberegler mit drei strategischen Markern aus dem Apps Script:
+              Sparsam (nur TOP7) · Ausgewogen (TOP7+MID) · Voll (echter Bedarf).
+              Je weiter links, desto mehr Cash bleibt für Schuldentilgung — ohne
+              dass die umsatzkritischen Bestseller leerlaufen. */}
+          {(() => {
+            const val = parseFloat(budgetKg) || 0;
+            const t7 = suggestionMeta?.top7Kg;
+            const t7m = suggestionMeta?.top7midKg;
+            const full = suggestionMeta?.fullKg;
+            const hasMarks = typeof t7 === "number" && typeof t7m === "number" && typeof full === "number" && full > 0;
+            const sliderMax = hasMarks ? Math.max(Math.ceil(full! * 1.6), 10) : 40;
+            const pct = (v: number) => `${Math.min(100, Math.max(0, (v / sliderMax) * 100))}%`;
+            let hint = "", hintColor = "text-neutral-500";
+            if (hasMarks) {
+              if (val < t7!)              { hint = "Unter Bestseller-Bedarf — Engpass-Risiko bei Topsellern."; hintColor = "text-red-600"; }
+              else if (val < t7m!)        { hint = "Deckt die Bestseller (TOP7). Mittelfeld + REST warten auf die nächste Bestellung."; hintColor = "text-amber-600"; }
+              else if (val < full!)       { hint = "Deckt Bestseller + Mittelfeld. REST wird getrimmt — gut für den Schuldenabbau."; hintColor = "text-emerald-600"; }
+              else if (val <= full! * 1.05) { hint = "Volle Deckung des echten 2-Wochen-Bedarfs."; hintColor = "text-emerald-700"; }
+              else                        { hint = "Vorrat über dem Bedarf — bindet Kapital. Nur wenn die Liquidität es zulässt."; hintColor = "text-amber-600"; }
+            }
+            return (
+              <div className="mt-4 pt-4 border-t border-neutral-100">
+                <div className="flex items-baseline justify-between mb-2">
+                  <span className="text-xs font-medium text-neutral-600 uppercase tracking-wide">Budget-Strategie</span>
+                  <span className="text-sm font-semibold text-neutral-900">{val.toFixed(1)} kg</span>
+                </div>
+                <input type="range" min={0} max={sliderMax} step={0.5} value={val}
+                  onChange={(e) => setBudgetKg(e.target.value)}
+                  className="w-full accent-indigo-600 cursor-pointer" />
+                {hasMarks ? (
+                  <>
+                    <div className="relative h-10 mt-1 text-[10px]">
+                      {([
+                        { v: t7!,  label: "Sparsam",    sub: "nur TOP7",  color: "text-red-500" },
+                        { v: t7m!, label: "Ausgewogen", sub: "TOP7+MID",  color: "text-emerald-600" },
+                        { v: full!, label: "Voll",      sub: "Bedarf",    color: "text-indigo-600" },
+                      ]).map((m, i) => (
+                        <div key={i} className="absolute flex flex-col items-center -translate-x-1/2 text-center leading-tight" style={{ left: pct(m.v) }}>
+                          <span className="w-px h-2 bg-neutral-300" />
+                          <span className={`font-semibold ${m.color}`}>{m.label}</span>
+                          <span className="text-neutral-400 whitespace-nowrap">{m.sub} · {m.v.toFixed(1)}kg</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex gap-1.5 mt-1">
+                      <button type="button" onClick={() => setBudgetKg(String(t7))}
+                        className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-red-200 text-red-600 hover:bg-red-50 transition">Sparsam</button>
+                      <button type="button" onClick={() => setBudgetKg(String(t7m))}
+                        className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-emerald-200 text-emerald-700 hover:bg-emerald-50 transition">Ausgewogen</button>
+                      <button type="button" onClick={() => setBudgetKg(String(full))}
+                        className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-indigo-200 text-indigo-700 hover:bg-indigo-50 transition">Voll</button>
+                    </div>
+                    {hint && <p className={`text-xs mt-2 ${hintColor}`}>{hint}</p>}
+                  </>
+                ) : (
+                  <p className="text-[11px] text-neutral-400 mt-1">Marker (Sparsam / Ausgewogen / Voll) erscheinen nach dem ersten Generieren oder Importieren.</p>
+                )}
+              </div>
+            );
+          })()}
+
           {/* Generation status */}
           {genStatus && (
             <div className="mt-3 flex items-center gap-3 text-sm text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg p-3">

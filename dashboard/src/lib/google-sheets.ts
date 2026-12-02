@@ -453,6 +453,11 @@ export interface SuggestionMeta {
   budgetKg: number;    // Budget in kg
   usedKg: number;      // Used/consumed budget in kg
   timestamp: string;   // When the suggestion was last updated
+  // Strategische Tier-Marker für den Wizard-Budget-Regler (2-Wochen-Grundbedarf),
+  // vom Apps Script als JSON in Zelle L1 geschrieben. 0 wenn (noch) nicht vorhanden.
+  top7Kg?: number;     // nur TOP7 (leanster Boden)
+  top7midKg?: number;  // TOP7 + MID (ausgewogen)
+  fullKg?: number;     // alle Produkte (voller Bedarf)
 }
 
 /**
@@ -468,7 +473,7 @@ export async function readSuggestionMeta(tabName: string): Promise<SuggestionMet
 
     const { data } = await sheets.spreadsheets.values.get({
       spreadsheetId,
-      range: `'${tabName}'!A1:J3`,
+      range: `'${tabName}'!A1:L3`,
       valueRenderOption: "UNFORMATTED_VALUE",
     });
 
@@ -480,11 +485,29 @@ export async function readSuggestionMeta(tabName: string): Promise<SuggestionMet
     const budgetMatch = title.match(/Budget:\s*([\d.,]+)\s*kg/i);
     const usedMatch = title.match(/Verbraucht:\s*([\d.,]+)\s*kg/i);
 
+    // Tier-Summen aus Zelle L1 (Index 11 in row 0) — JSON vom Apps Script.
+    // {top7G, top7midG, fullG} in Gramm → kg. Fehlt/kaputt → undefined (Regler zeigt dann keine Marker).
+    let top7Kg: number | undefined;
+    let top7midKg: number | undefined;
+    let fullKg: number | undefined;
+    try {
+      const raw = rows[0]?.[11];
+      if (raw) {
+        const m = JSON.parse(String(raw));
+        if (typeof m.top7G === "number") top7Kg = Math.round(m.top7G / 100) / 10;
+        if (typeof m.top7midG === "number") top7midKg = Math.round(m.top7midG / 100) / 10;
+        if (typeof m.fullG === "number") fullKg = Math.round(m.fullG / 100) / 10;
+      }
+    } catch { /* keine/ungültige Tier-Meta → Marker bleiben leer */ }
+
     return {
       title,
       budgetKg: budgetMatch ? parseFloat(budgetMatch[1].replace(",", ".")) : 0,
       usedKg: usedMatch ? parseFloat(usedMatch[1].replace(",", ".")) : 0,
       timestamp: new Date().toISOString(),
+      top7Kg,
+      top7midKg,
+      fullKg,
     };
   } catch {
     return null;

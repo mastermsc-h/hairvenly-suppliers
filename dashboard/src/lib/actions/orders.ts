@@ -803,7 +803,8 @@ export async function importOrderSuggestions(supplierName: string): Promise<{
 // ── Suggestion Meta & Budget Trigger ────────────────────────────
 
 export async function getSuggestionMeta(supplierName: string): Promise<{
-  title?: string; budgetKg?: number; usedKg?: number; error?: string;
+  title?: string; budgetKg?: number; usedKg?: number;
+  top7Kg?: number; top7midKg?: number; fullKg?: number; error?: string;
 }> {
   await requireAdmin();
 
@@ -816,7 +817,10 @@ export async function getSuggestionMeta(supplierName: string): Promise<{
   const { readSuggestionMeta } = await import("@/lib/google-sheets");
   const meta = await readSuggestionMeta(tabName);
   if (!meta) return { error: "Konnte Metadaten nicht lesen" };
-  return { title: meta.title, budgetKg: meta.budgetKg, usedKg: meta.usedKg };
+  return {
+    title: meta.title, budgetKg: meta.budgetKg, usedKg: meta.usedKg,
+    top7Kg: meta.top7Kg, top7midKg: meta.top7midKg, fullKg: meta.fullKg,
+  };
 }
 
 /**
