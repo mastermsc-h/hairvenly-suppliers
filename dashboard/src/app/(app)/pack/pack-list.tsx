@@ -92,9 +92,11 @@ export default function PackList({
       if (ex) ex.ready = true;
       else map.set(o.name, { order: o, partial: false, ready: true });
     }
-    return [...map.values()].sort(
-      (a, b) => new Date(b.order.createdAt).getTime() - new Date(a.order.createdAt).getTime(),
-    );
+    // Freigegebene (ready) ganz nach oben, dann teilweise ausgeführte; je neueste zuerst.
+    return [...map.values()].sort((a, b) => {
+      if (a.ready !== b.ready) return a.ready ? -1 : 1;
+      return new Date(b.order.createdAt).getTime() - new Date(a.order.createdAt).getTime();
+    });
   }, [partialOrders, orders, noteMap]);
 
   // Schnelle Zuordnung Bestellnr → Nachsende-Info (für Zeilen-Hervorhebung)
@@ -416,8 +418,12 @@ export default function PackList({
                   <div className="mt-1 text-xs text-neutral-500 flex flex-wrap gap-x-3">
                     {o.packedBy && <span>{o.packedBy}</span>}
                     {o.slipPrintedAt && (
-                      <span className="inline-flex items-center gap-1 text-emerald-700">
-                        <Printer size={11} /> gedruckt{" "}
+                      <span
+                        className={`inline-flex items-center gap-1 ${
+                          ns ? "text-neutral-400 italic" : "text-emerald-700"
+                        }`}
+                      >
+                        <Printer size={11} /> {ns ? "zuvor gedruckt" : "gedruckt"}{" "}
                         {new Date(o.slipPrintedAt).toLocaleString(localeStr, {
                           day: "2-digit",
                           month: "2-digit",
@@ -591,9 +597,14 @@ export default function PackList({
                         <div className="text-xs text-neutral-500 mt-1">{o.packedBy}</div>
                       )}
                       {o.slipPrintedAt && (
-                        <div className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-emerald-700">
+                        <div
+                          className={`mt-1.5 inline-flex items-center gap-1 text-[11px] ${
+                            ns ? "text-neutral-400 italic" : "text-emerald-700"
+                          }`}
+                        >
                           <Printer size={11} />
                           <span>
+                            {ns ? "zuvor " : ""}
                             {new Date(o.slipPrintedAt).toLocaleString(localeStr, {
                               day: "2-digit",
                               month: "2-digit",
