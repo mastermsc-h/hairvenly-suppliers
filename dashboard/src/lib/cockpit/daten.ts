@@ -14,7 +14,7 @@ import { ladeWerbeteil } from "@/lib/marketing-extern";
 import { salonUmsatzJahr } from "@/lib/finanzen/salon-umsatz";
 import { ladeGewerbeMarkiert } from "@/lib/gewerbe";
 import type { FinanzMonatsdaten } from "@/lib/types";
-import { compute, taxChain } from "@/lib/finanzen/steuerrechnung";
+import { compute, gewinnStand, taxChain } from "@/lib/finanzen/steuerrechnung";
 import type {
   Ampel, AuslandDaten, BesucherDaten, ChatDaten, CockpitLayout, Eintrag, EintragArt, HyDaten, KampagneDaten,
   GewerbeDaten, TeamDaten, LiqGruppe, LiquiditaetDaten, PflichtenDaten, SteuerArt, SteuerKasseDaten, PflichtPosten, ShopifyDaten, Signal, TotesKapitalDaten, InstagramDaten, IgAnfragenDaten, IgAnfragenPeriode, WerbungDaten, UmsatzDaten,
@@ -796,27 +796,29 @@ export const ladeSteuerKasse = cache(async (horizont = 100): Promise<SteuerKasse
     const rows = (rowsRes.data ?? []) as FinanzMonatsdaten[];
     const shop = ((shopRes.data ?? []) as Array<{ monat: string; netto: number }>).map((u) => ({ monat: String(u.monat), netto: Number(u.netto) || 0 }));
     const aktMonat = Number(heute.slice(5, 7));
-    const fertig = rows.filter((r) => r.monat < aktMonat).sort((a, b) => a.monat - b.monat);
-    if (fertig.length) {
-      const ym = (m: number) => `${jahrNr}-${String(m).padStart(2, "0")}`;
-      let gewinnBisher = 0;
-      for (const r of fertig) {
-        let inp = r.daten;
-        const u = shop.find((x) => x.monat === ym(r.monat));
-        const sa = salon.find((x) => x.monat === ym(r.monat));
-        if (!inp.shopManuell && u) inp = { ...inp, shopBrutto: u.netto };
-        if (!inp.salonManuell && sa) inp = { ...inp, salonBrutto: sa.brutto };
-        gewinnBisher += compute(inp, jahrNr).gewinnVorSteuern;
-      }
-      const letzte = fertig[fertig.length - 1].daten;
-      const gewinnJahr = (gewinnBisher / fertig.length) * 12;
+    const ym = (m: number) => `${jahrNr}-${String(m).padStart(2, "0")}`;
+    // Gleiche Eingaben wie Einnahmen & Ausgaben: Shopify-/Salon-Umsatz automatisch, außer von Hand gesetzt
+    const monate = [...rows].sort((a, b) => a.monat - b.monat).map((r) => {
+      let inp = r.daten;
+      const u = shop.find((x) => x.monat === ym(r.monat));
+      const sa = salon.find((x) => x.monat === ym(r.monat));
+      if (!inp.shopManuell && u) inp = { ...inp, shopBrutto: u.netto };
+      if (!inp.salonManuell && sa) inp = { ...inp, salonBrutto: sa.brutto };
+      return { monat: r.monat, gewinn: compute(inp, jahrNr).gewinnVorSteuern, daten: r.daten };
+    });
+    const stand = gewinnStand(monate, aktMonat);
+    if (stand.abgeschlossen && stand.bisMonat !== null && stand.hochrechnung !== null) {
+      const gewinnBisher = stand.bisher;
+      const letzte = monate.find((m) => m.monat === stand.bisMonat)!.daten;
+      const gewinnJahr = stand.hochrechnung;
       const tax = taxChain(gewinnJahr, letzte.gewstHebesatz, letzte.gewstFreibetrag, jahrNr);
       const vz = (art: "est" | "gewst") => { const a = arten.find((x) => x.art === art); return a ? a.bezahlt + a.offen : 0; };
       prognose = {
-        monate: fertig.length,
-        bisMonat: ym(fertig[fertig.length - 1].monat),
+        monate: stand.abgeschlossen,
+        bisMonat: ym(stand.bisMonat),
         gewinnBisher: r0(gewinnBisher),
         gewinnJahr: r0(gewinnJahr),
+        monatsGewinne: monate.map((m) => ({ monat: ym(m.monat), gewinn: r0(m.gewinn), laufend: m.monat >= aktMonat })),
         est: r0(tax.estGesamt),
         gewst: r0(tax.gewstJahr),
         vzEst: vz("est"),

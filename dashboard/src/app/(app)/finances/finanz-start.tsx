@@ -226,9 +226,9 @@ function EstGewstKarte({ j }: { j: NonNullable<FinanzStart["estGewst"]> }) {
     >
       <div className="grid gap-3 md:grid-cols-4">
         <div className="rounded-2xl bg-neutral-50 p-3.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Erwarteter Gewinn</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Gewinn aufs Jahr hochgerechnet</div>
           <div className="mt-1 text-xl font-bold tabular-nums text-neutral-900">{pr ? eur(pr.gewinnJahr) : "—"}</div>
-          {pr && <div className="text-[11px] text-neutral-400">aus {pr.monate} Monaten (bis {mName(pr.bisMonat)}: {kEur(pr.gewinnBisher)})</div>}
+          {pr && <div className="text-[11px] text-neutral-500">bisher (Januar–{mName(pr.bisMonat)}): <b className="tabular-nums">{eur(pr.gewinnBisher)}</b> — wie in Einnahmen &amp; Ausgaben</div>}
         </div>
         <div className="rounded-2xl bg-violet-50 p-3.5">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-violet-800/80">Steuer darauf</div>

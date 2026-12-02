@@ -167,3 +167,26 @@ export function compute(d: FinanzInput, jahr?: number) {
     bruttoMarge, nettoMarge, personalQuote, materialQuote, effSteuersatz,
   };
 }
+
+/**
+ * EINHEITLICHER Gewinn-Stand eines Jahres — Einnahmen & Ausgaben, Steuerkasse (Startseite, /finances,
+ * Steuertipps, Liquidität) und Hi rechnen damit, damit überall dieselbe Zahl steht:
+ * - bisher: Summe der ABGESCHLOSSENEN erfassten Monate (laufender Monat zählt erst, wenn er vorbei ist)
+ * - hochrechnung: bisher + Ø je abgeschlossenem Monat × fehlende Monate (= bisher / n × 12)
+ * aktMonat = laufender Monat (1–12) im laufenden Jahr, null für vergangene Jahre (alles abgeschlossen).
+ */
+export function gewinnStand(monate: Array<{ monat: number; gewinn: number }>, aktMonat: number | null) {
+  const sortiert = [...monate].sort((a, b) => a.monat - b.monat);
+  const fertig = sortiert.filter((m) => aktMonat === null || m.monat < aktMonat);
+  const bisher = fertig.reduce((s, m) => s + m.gewinn, 0);
+  const n = fertig.length;
+  return {
+    monate: sortiert,
+    abgeschlossen: n,
+    bisMonat: n ? fertig[n - 1].monat : null,
+    bisher,
+    hochrechnung: n ? (bisher / n) * 12 : null,
+    /** Erfasster, noch laufender Monat (nicht in bisher). */
+    laufend: aktMonat === null ? null : sortiert.find((m) => m.monat === aktMonat) ?? null,
+  };
+}

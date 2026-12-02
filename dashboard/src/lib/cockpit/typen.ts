@@ -386,6 +386,8 @@ export interface SteuerKasseDaten {
       bisMonat: string;
       gewinnBisher: number;
       gewinnJahr: number;
+      /** Gewinn je erfasstem Monat (gleiche Rechnung wie Einnahmen & Ausgaben). */
+      monatsGewinne?: Array<{ monat: string; gewinn: number; laufend: boolean }>;
       est: number;
       gewst: number;
       vzEst: number;

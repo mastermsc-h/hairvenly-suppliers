@@ -6,7 +6,7 @@ import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, 
 import type { EustMonat, FinanzInput, FinanzMitarbeiter, FinanzMonatsdaten, MitarbeiterGehaltsVerlauf, SalonUmsatzMonat, ShopifyUmsatzMonat, SteuerArt, SteuerPosten } from "@/lib/types";
 import { aktualisiereShopifyUmsatz, fetchEustJahr, fetchUstJahr, fetchFinanzJahr, fetchSalonUmsatzJahr, fetchShopifyUmsatzJahr, saveFinanzMonat } from "@/lib/actions/finanzen";
 import { fetchSteuerPosten, upsertSteuerIst } from "@/lib/actions/steuer";
-import { compute, safeDiv, taxChain } from "@/lib/finanzen/steuerrechnung";
+import { compute, gewinnStand, safeDiv, taxChain } from "@/lib/finanzen/steuerrechnung";
 import type { UstMonat } from "@/lib/steuer/ust-monate";
 
 /** Status-Text des einheitlichen USt-Stands (wie UST_STATUS_TEXT, hier ohne Server-Import). */
@@ -265,7 +265,15 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [jahr, saved, edits, shopify, salon, eust, ustStand]
   );
-  const recorded = yearMonths.filter((r) => r.calc);
+  // Jahressummen = nur ABGESCHLOSSENE Monate (gewinnStand) — dieselbe Zahl wie Steuerkasse, Startseite,
+  // Steuertipps und Hi. Ein schon erfasster laufender Monat steht in der Tabelle, zählt aber erst danach.
+  const aktMonatJahr = jahr === initialJahr ? initialMonat : jahr < initialJahr ? null : 0;
+  const gStand = gewinnStand(
+    yearMonths.filter((r) => r.calc).map((r) => ({ monat: r.monat, gewinn: r.calc!.gewinnVorSteuern })),
+    aktMonatJahr,
+  );
+  const istFertig = (m: number) => aktMonatJahr === null || m < aktMonatJahr;
+  const recorded = yearMonths.filter((r) => r.calc && istFertig(r.monat));
   const yrNetto = recorded.reduce((s, r) => s + r.calc!.totalNetto, 0);
   const yrAusgaben = recorded.reduce((s, r) => s + r.calc!.totalExpensesNetto, 0);
   const yrUst = recorded.reduce((s, r) => s + r.calc!.ustZahllast, 0);
@@ -436,6 +444,8 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
           jahr={jahr}
           months={yearMonths}
           sums={{ yrNetto, yrAusgaben, yrUst, yrGewinn, yrNettoGewinn }}
+          hochrechnung={gStand.hochrechnung !== null && gStand.abgeschlossen < 12 ? gStand.hochrechnung : null}
+          laufendMonat={gStand.laufend?.monat ?? null}
           istJahr={istJahr}
           lstJahr={lstJahr}
           eustJahr={eustJahr}
@@ -1144,6 +1154,8 @@ function YearView({
   hebesatz,
   freibetrag,
   recordedCount,
+  hochrechnung = null,
+  laufendMonat = null,
   onOpenMonth,
 }: {
   locale: Locale;
@@ -1158,6 +1170,10 @@ function YearView({
   hebesatz: number;
   freibetrag: number;
   recordedCount: number;
+  /** Gewinn aufs Jahr hochgerechnet (gewinnStand) — gleiche Zahl wie die Steuerkasse. */
+  hochrechnung?: number | null;
+  /** Erfasster, noch laufender Monat: steht in der Tabelle, zählt nicht in die Summe. */
+  laufendMonat?: number | null;
   onOpenMonth: (m: number) => void;
 }) {
   const aufteilung = steuerAufteilung(locale, jahr, months, posten, tax);
@@ -1176,7 +1192,11 @@ function YearView({
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <KpiCard label={t(locale, "finance.pnl.revenue")} value={fmt(sums.yrNetto)} desc={`${jahr}`} />
         <KpiCard label={t(locale, "finance.pnl.expenses")} value={fmt(sums.yrAusgaben)} desc={`${jahr}`} />
-        <KpiCard label={t(locale, "finance.pnl.profit")} value={fmt(sums.yrGewinn)} desc={`${jahr}`} />
+        <KpiCard
+          label={t(locale, "finance.pnl.profit")}
+          value={fmt(sums.yrGewinn)}
+          desc={hochrechnung !== null ? `${jahr} bisher (${recordedCount} Monate) · aufs Jahr hochgerechnet ${fmt(hochrechnung)}` : `${jahr}`}
+        />
         <KpiCard label={t(locale, "finance.net_profit.amount")} value={fmt(sums.yrNettoGewinn)} desc={t(locale, "finance.net_profit.after_all")} />
       </div>
 
@@ -1200,7 +1220,10 @@ function YearView({
                 className="border-b border-neutral-100 cursor-pointer hover:bg-neutral-50"
                 title={monthName(locale, monat)}
               >
-                <td className="py-1.5 text-neutral-700">{monthName(locale, monat)}</td>
+                <td className="py-1.5 text-neutral-700">
+                  {monthName(locale, monat)}
+                  {monat === laufendMonat && calc && <span className="ml-1.5 text-[10px] text-amber-700">läuft · nicht in der Summe</span>}
+                </td>
                 {calc ? (
                   <>
                     <td className="py-1.5 text-right tabular-nums">{fmt(calc.totalNetto)}</td>

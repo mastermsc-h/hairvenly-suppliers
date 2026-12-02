@@ -8,6 +8,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { createServiceClient } from "@/lib/supabase/server";
 import { ladePrognose } from "@/lib/liquiditaet/daten";
+import { ladeSteuerKasse } from "@/lib/cockpit/daten";
 import { ladeRohZusatz } from "@/lib/liquiditaet/erweitert";
 import { SZENARIO_STANDARD, plusTage, prognose, type LiqSzenario } from "@/lib/liquiditaet/rechnung";
 import { readVerkaufsanalyse } from "@/lib/stock-sheets";
@@ -77,6 +78,12 @@ export const WERKZEUGE: Anthropic.Tool[] = [
     },
   },
   {
+    name: "gewinn_steuern",
+    description:
+      "Gewinn des laufenden Jahres genau wie Einnahmen & Ausgaben und die Steuerkasse: Gewinn je Monat, Gewinn bisher (abgeschlossene Monate), aufs Jahr hochgerechnet, ESt inkl. Soli und GewSt darauf, Vorauszahlungen und erwartete Nachzahlung. IMMER für Fragen nach Gewinn, Jahresgewinn, Steuerlast oder Nachzahlung nutzen — nie selbst aus finanz_monatsdaten rechnen.",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
     name: "verkaufsanalyse",
     description: "Verkauf in kg je Kollektion (Tapes, Bondings, Clip-ins …) und Qualität laut Verkaufsanalyse-Sheet: Ø 12 Monate, Ø 3 Monate, letzte 30 Tage, Trend.",
     input_schema: { type: "object", properties: {} },
@@ -108,6 +115,8 @@ export function werkzeugLabel(name: string, input: unknown): string {
       return "Prüft Lager, Verkauf und Bedarf je Produkt";
     case "verkaufsanalyse":
       return "Liest die Verkaufsanalyse";
+    case "gewinn_steuern":
+      return "Rechnet Gewinn und Steuern des Jahres";
     case "shopify_umsatz_tage":
       return `Holt Shopify-Umsätze ${String(i.von ?? "")} bis ${String(i.bis ?? "")}`;
     default:
@@ -326,6 +335,29 @@ export async function fuehreAus(name: string, input: unknown): Promise<{ inhalt:
               jetztNachbestellenAnzahl: q.jetztNachbestellen.length,
             }));
         return { inhalt: kuerzen(kurz), fehler: false };
+      }
+      case "gewinn_steuern": {
+        const k = await ladeSteuerKasse();
+        const p = k.jahr.prognose;
+        if (!p) return { inhalt: "Für dieses Jahr sind noch keine abgeschlossenen Monate erfasst.", fehler: false };
+        return {
+          inhalt: kuerzen({
+            jahr: k.jahr.jahr,
+            hinweis: "Gleiche Zahlen wie Einnahmen & Ausgaben (Jahresansicht) und Steuerkasse. 'bisher' = abgeschlossene Monate; 'hochgerechnet' = bisher ÷ Monate × 12. Steuern auf den hochgerechneten Jahresgewinn.",
+            gewinnBisher: p.gewinnBisher,
+            monateAbgeschlossen: p.monate,
+            bisMonat: p.bisMonat,
+            gewinnHochgerechnet: p.gewinnJahr,
+            gewinnJeMonat: p.monatsGewinne,
+            estInklSoli: p.est,
+            gewst: p.gewst,
+            vorauszahlungenEst: p.vzEst,
+            vorauszahlungenGewst: p.vzGewst,
+            nachzahlungEst: p.nachEst,
+            nachzahlungGewst: p.nachGewst,
+          }),
+          fehler: false,
+        };
       }
       case "verkaufsanalyse": {
         const { rows, lastUpdated } = await readVerkaufsanalyse();
