@@ -138,7 +138,14 @@ export async function ladeFinanzStart(): Promise<FinanzStart> {
   const ust = {
     monate: ustMonate,
     abgerechnet: r0(ustMonate.filter(fest).reduce((s, m) => s + (m.finanzamt ?? 0), 0)),
-    offen: r0(offeneMonate.reduce((s, m) => s + m.betrag, 0) + (salonNachmeldung?.betrag ?? 0)),
+    offen: r0(
+      offeneMonate.reduce((s, m) => s + m.betrag, 0) +
+        (salonNachmeldung?.betrag ?? 0) +
+        // weitere offene USt-Posten (z.B. nicht abgezogene EUSt → Erstattung, negativ)
+        ustPosten
+          .filter((x) => x.art === "ust_nachzahlung" && x.zeitraum !== SALON_NACHMELDUNG_ZEITRAUM && Number(x.ist_betrag) === 0)
+          .reduce((s, x) => s + (x.richtung === "erstattung" ? -1 : 1) * Number(x.soll_betrag), 0),
+    ),
     offeneMonate,
     salonNachmeldung,
   };
@@ -175,6 +182,17 @@ export async function ladeFinanzStart(): Promise<FinanzStart> {
       betrag: r0(salonPosten && Number(salonPosten.soll_betrag) ? Number(salonPosten.soll_betrag) : salonNachmeldung?.betrag ?? 0),
       faellig: salonPosten?.faellig_am?.slice(0, 10) ?? faellig(aktMonat),
       status: salonPosten && !salonPosten.soll_schaetzung ? "gemeldet" : "geschaetzt",
+      detail: null,
+    });
+  }
+  // Weitere offene USt-Posten (z.B. nicht abgezogene EUSt als erwartete Erstattung): + Zahlung, − Erstattung
+  for (const x of ustPosten) {
+    if (x.art !== "ust_nachzahlung" || x.zeitraum === SALON_NACHMELDUNG_ZEITRAUM || Number(x.ist_betrag) !== 0 || !Number(x.soll_betrag)) continue;
+    offenPlan.push({
+      label: x.richtung === "erstattung" ? `Erstattung ${x.zeitraum}` : `Nachmeldung ${x.zeitraum}`,
+      betrag: r0((x.richtung === "erstattung" ? -1 : 1) * Number(x.soll_betrag)),
+      faellig: x.faellig_am?.slice(0, 10) ?? faellig(aktMonat),
+      status: x.soll_schaetzung ? "geschaetzt" : "gemeldet",
       detail: null,
     });
   }

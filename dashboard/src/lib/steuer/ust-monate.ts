@@ -13,17 +13,23 @@ const VST_KATEGORIEN = new Set(["aus_versand", "aus_material", "aus_buero", "aus
 export const SALON_KONTO = "DE56290501010084626001";
 /**
  * Monate, deren Voranmeldung OHNE die Salon-Umsätze (Treatwell-Konto) abgegeben wurde.
- * Festgestellt 17.11.2026 an den Übermittlungsprotokollen: Kz. 81 Sep 143.922 / Okt 148.280 € = genau
- * Shop Deutschland netto, Salon fehlt (seit Juli — Kartenzahlungen laufen seitdem über Nexi statt
- * Treatwell). Jul/Aug: Finanzamt = Rechnung ohne Salon (±1,5k). Neue Monate NUR ergänzen, wenn sie
- * nachweislich wieder ohne Salon gemeldet wurden. Die USt darauf ist eine offene Nachzahlung
- * (Steuer-Ledger: art ust_nachzahlung, zeitraum SALON_NACHMELDUNG_ZEITRAUM).
+ * Festgestellt an den DATEV-Übermittlungsprotokollen 01–10/2026 (Analyse 02.12.2026): Kz. 81 entspricht
+ * in JEDEM Monat dem Shopify-Umsatz Deutschland netto (inkl. Salon-Ware über Shopify POS); die
+ * Salon-Dienstleistungen (Treatwell bis Juni, Nexi ab Juli, Bareinzahlungen) fehlen ganzjährig.
+ * Neue Monate NUR ergänzen, wenn sie nachweislich wieder ohne Salon gemeldet wurden. Die USt darauf
+ * ist eine offene Nachzahlung (Steuer-Ledger: art ust_nachzahlung, zeitraum SALON_NACHMELDUNG_ZEITRAUM).
  */
-export const SALON_NICHT_GEMELDET = ["2026-07", "2026-08", "2026-09", "2026-10"];
-/** Ursprünglich gemeldete Zahllast dieser Monate (+ Zahlung, − Erstattung). Liegt das Finanzamt-Ist später
- *  um mindestens die halbe Salon-USt darüber, ist die Berichtigung durch → Monat gilt als nachgemeldet. */
-const GEMELDET_OHNE_SALON: Record<string, number> = { "2026-07": 14091.52, "2026-08": 27454.56, "2026-09": -10815, "2026-10": -14321.17 };
-export const SALON_NACHMELDUNG_ZEITRAUM = "Salon Jul–Okt 2026";
+export const SALON_NICHT_GEMELDET = ["2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"];
+/** Ursprünglich gemeldete Zahllast dieser Monate (Kz. 83: + Zahlung, − Erstattung). Liegt das Finanzamt-Ist
+ *  später um mindestens die halbe Salon-USt darüber, ist die Berichtigung durch → Monat gilt als nachgemeldet. */
+const GEMELDET_OHNE_SALON: Record<string, number> = {
+  "2026-01": 25027.91, "2026-02": 17026.72, "2026-03": 32121.85, "2026-04": 18438.33, "2026-05": 31590.61,
+  "2026-06": -18114.12, "2026-07": 14091.52, "2026-08": 27454.56, "2026-09": -10815, "2026-10": -14321.17,
+};
+export const SALON_NACHMELDUNG_ZEITRAUM = "Salon Jan–Okt 2026";
+/** Zoll-Abbuchungen 2026, deren EUSt in keiner Voranmeldung (Kz. 62) steckt → erwartete Erstattung
+ *  (Steuer-Ledger: art ust_nachzahlung, richtung erstattung, zeitraum EUST_NACHHOLUNG_ZEITRAUM). */
+export const EUST_NACHHOLUNG_ZEITRAUM = "EUSt nicht abgezogen 2026";
 /** Anteil der EUSt an einer Zoll-Abbuchung (Rest = Zoll 2,2 % auf den Warenwert, nicht abziehbar). */
 export const EUST_ANTEIL = (0.19 * 1.022) / (0.022 + 0.19 * 1.022);
 
