@@ -1,0 +1,32 @@
+/* ── Affe der Zahlungs-Warnungen: Hände vors Gesicht, Finger spreizen, linsen (7 s Schleife) ── */
+.zw-affe { overflow: hidden; flex: none; }
+.zw-affe * { transform-box: view-box; }
+.zw-affe-hand { animation: zw-affe-haende 7s cubic-bezier(.3,.8,.3,1) infinite; }
+.zw-affe-hand-rechts { animation-delay: 0.06s; }
+.zw-affe-spalt-l { animation: zw-affe-spalt-l 7s ease-in-out infinite; transform-origin: 56px 52px; }
+.zw-affe-spalt-r { animation: zw-affe-spalt-r 7s ease-in-out infinite; transform-origin: 68px 52px; }
+.zw-affe-auge-r, .zw-affe-glanz-r { animation: zw-affe-linsen 7s ease-in-out infinite; transform-origin: 60px 46px; }
+.zw-affe-mund { animation: zw-affe-mund 7s ease-in-out infinite; transform-origin: 50px 68px; }
+.zw-affe-schreck { animation: zw-affe-zittern 7s linear infinite; transform-origin: 50% 90%; }
+.zw-affe-froh .zw-affe-auge { animation: zw-affe-blinzeln 4s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+@keyframes zw-affe-haende {
+  0%, 8% { transform: translateY(46px); }
+  15% { transform: translateY(-3px); }
+  18%, 88% { transform: translateY(0); }
+  96%, 100% { transform: translateY(46px); }
+}
+@keyframes zw-affe-spalt-l { 0%, 36% { transform: translateX(0); } 44%, 74% { transform: translateX(-2.2px) rotate(-9deg); } 80%, 100% { transform: translateX(0); } }
+@keyframes zw-affe-spalt-r { 0%, 36% { transform: translateX(0); } 44%, 74% { transform: translateX(2.2px) rotate(8deg); } 80%, 100% { transform: translateX(0); } }
+@keyframes zw-affe-linsen {
+  0%, 44% { transform: translateX(0) scaleY(1); }
+  52% { transform: translateX(1.6px) scaleY(1); }
+  58% { transform: translateX(1.6px) scaleY(0.12); }
+  61%, 70% { transform: translateX(1.6px) scaleY(1); }
+  76%, 100% { transform: translateX(0) scaleY(1); }
+}
+@keyframes zw-affe-mund { 0%, 8% { transform: scale(1.25); } 18%, 100% { transform: scale(0.85); } }
+@keyframes zw-affe-zittern { 0%, 6% { transform: rotate(0); } 8% { transform: rotate(-4deg); } 10% { transform: rotate(4deg); } 12%, 100% { transform: rotate(0); } }
+@keyframes zw-affe-blinzeln { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.1); } }
+@media (prefers-reduced-motion: reduce) {
+  .zw-affe-hand, .zw-affe-spalt-l, .zw-affe-spalt-r, .zw-affe-auge-r, .zw-affe-glanz-r, .zw-affe-mund, .zw-affe-schreck, .zw-affe-froh .zw-affe-auge { animation: none; }
+}

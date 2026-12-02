@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { ShieldAlert, ChevronDown, Check, Loader2, HelpCircle } from "lucide-react";
+import { ChevronDown, Check, Loader2, HelpCircle } from "lucide-react";
 import type { ZahlungsWarnung, WarnRegel } from "@/lib/bank/zahlungs-pruefung";
 import { zahlungsWarnungQuittieren } from "@/lib/actions/zahlungs-warnungen";
+import Affe from "./affe";
 
 const REGEL_LABEL: Record<WarnRegel, string> = {
   teil_doppelt: "Rate doppelt",
@@ -33,10 +34,7 @@ export default function ZahlungsWarnWidget({ warnungen, kompakt = false }: { war
     <div className={`zw-rand zw-glow rounded-2xl ${klein ? "p-[1.5px]" : "p-[2px]"}`}>
       <div className={`rounded-[14px] bg-gradient-to-br from-red-50 via-white to-orange-50 ${klein ? "px-3 py-2" : "p-4 md:p-5"}`}>
         <button type="button" onClick={() => setOffen((o) => !o)} className={`flex w-full gap-3 text-left ${klein ? "items-center" : "items-start"}`} aria-expanded={offen}>
-          <span className={`relative flex shrink-0 items-center justify-center bg-red-600 text-white shadow-md ${klein ? "h-7 w-7 rounded-lg" : "mt-0.5 h-10 w-10 rounded-xl"}`}>
-            <span className={`absolute inset-0 animate-ping bg-red-500 opacity-30 motion-reduce:hidden ${klein ? "rounded-lg" : "rounded-xl"}`} />
-            <ShieldAlert size={klein ? 16 : 22} className="zw-wackeln relative" />
-          </span>
+          <Affe groesse={klein ? 34 : 64} className={klein ? "-my-1" : "-mt-1"} />
           <span className="min-w-0 flex-1">
             <span className="flex flex-wrap items-center gap-2">
               <span className={`font-semibold text-red-900 ${klein ? "text-sm" : "text-base"}`}>
@@ -147,9 +145,7 @@ export function ZahlungsWarnKachel({ warnungen }: { warnungen: ZahlungsWarnung[]
   if (!sichtbar.length) {
     return (
       <div style={{ display: "flex", alignItems: "center", gap: 10, height: "100%", justifyContent: "center" }}>
-        <span style={{ display: "flex", width: 30, height: 30, borderRadius: 999, alignItems: "center", justifyContent: "center", background: "#0fae7b", color: "#fff" }}>
-          <Check size={17} />
-        </span>
+        <Affe groesse={44} stimmung="froh" />
         <span className="ck-dim" style={{ fontSize: 13 }}>Alle Lieferantenzahlungen passen zu ihren Rechnungen.</span>
       </div>
     );
@@ -159,7 +155,9 @@ export function ZahlungsWarnKachel({ warnungen }: { warnungen: ZahlungsWarnung[]
   return (
     <div style={{ display: "grid", gap: 8 }}>
       <div className="zw-glow" style={{ display: "flex", alignItems: "center", gap: 10, borderRadius: 12, padding: "8px 11px", color: "#fff", background: "linear-gradient(135deg, #ef4444, #f97316)" }}>
-        <ShieldAlert size={20} className="zw-wackeln" style={{ flex: "none" }} />
+        <span style={{ flex: "none", display: "grid", placeItems: "center", width: 52, height: 52, margin: "-6px 0", borderRadius: 999, background: "rgba(255,255,255,0.22)" }}>
+          <Affe groesse={48} />
+        </span>
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ fontSize: 14, fontWeight: 700 }}>{sichtbar.length} verdächtige Zahlung{sichtbar.length > 1 ? "en" : ""}</div>
           <div style={{ fontSize: 11.5, opacity: 0.95 }}>zusammen {fmtUsd(summeUsd)} · offene Beträge stimmen evtl. nicht</div>
