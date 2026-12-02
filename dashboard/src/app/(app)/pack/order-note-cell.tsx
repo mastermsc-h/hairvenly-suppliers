@@ -129,14 +129,14 @@ export default function OrderNoteCell({
         type="button"
         onClick={() => toggleFlag("ready")}
         disabled={flagPending}
-        title="Geklärt → wieder zum Drucken freigeben (springt nach ganz oben)"
+        title="Geklärt → wieder freigeben (springt nach ganz oben, kann erneut gedruckt/gepackt werden)"
         className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-semibold transition disabled:opacity-50 ${
           flag === "ready"
             ? "bg-emerald-600 text-white border-emerald-600"
             : "bg-white border-neutral-300 text-neutral-600 hover:border-emerald-400 hover:text-emerald-700"
         }`}
       >
-        <Printer size={10} /> Erneut drucken
+        <Printer size={10} /> Freigeben
       </button>
       {flagPending && <Loader2 size={11} className="animate-spin text-neutral-400" />}
     </div>

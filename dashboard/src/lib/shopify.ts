@@ -1522,7 +1522,11 @@ function buildPackOrderQuery(): string {
   // stornierter 0-€-Entwurf (#27405: Position entfernt, "Fulfillment nicht
   // erforderlich") als "bezahlt & versandbereit" auf — Shopify zählt ihn
   // technisch als paid + unfulfilled.
-  return `status:open AND financial_status:paid AND fulfillment_status:unfulfilled${skipTags ? ` AND ${skipTags}` : ""}`;
+  // financial_status:paid ODER partially_refunded — eine teilweise erstattete
+  // Bestellung (z.B. 1 von 2 Artikeln storniert) ist für den Rest trotzdem
+  // bezahlt und muss raus. mapPackOrder filtert erstattete Positionen via
+  // currentQuantity ohnehin raus; bleibt keine Position → fällt die Order weg.
+  return `status:open AND (financial_status:paid OR financial_status:partially_refunded) AND fulfillment_status:unfulfilled${skipTags ? ` AND ${skipTags}` : ""}`;
 }
 
 /**
@@ -1594,7 +1598,7 @@ export async function fetchPartiallyFulfilledPaidOrders(maxTotal = 1000): Promis
       }
     }
   `;
-  const q = `status:open AND financial_status:paid AND fulfillment_status:partial`;
+  const q = `status:open AND (financial_status:paid OR financial_status:partially_refunded) AND fulfillment_status:partial`;
   const PAGE = 100;
   const maxPages = Math.ceil(maxTotal / PAGE) + 1;
   const out: PackOrder[] = [];

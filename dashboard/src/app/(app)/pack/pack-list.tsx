@@ -97,6 +97,13 @@ export default function PackList({
     );
   }, [partialOrders, orders, noteMap]);
 
+  // Schnelle Zuordnung Bestellnr → Nachsende-Info (für Zeilen-Hervorhebung)
+  const nachsendeInfo = useMemo(() => {
+    const m = new Map<string, { partial: boolean; ready: boolean }>();
+    for (const e of nachsende) m.set(e.order.name, { partial: e.partial, ready: e.ready });
+    return m;
+  }, [nachsende]);
+
   const filtered = useMemo(() => {
     const base = orders.filter(
       (o) =>
@@ -121,6 +128,21 @@ export default function PackList({
       return haystack.includes(q);
     });
   }, [orders, query, sortDesc, filter, noteMap, readyNames]);
+
+  // Angezeigte Zeilen = Nachsende-Fälle (teilweise ausgeführt + freigegeben)
+  // GANZ OBEN, danach die normale (bereits gefilterte) Liste. Nachsende-Zeilen
+  // folgen nur der Suche, nicht den Status-Chips — sie sind Priorität.
+  const displayOrders = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const matchesQuery = (o: PackOrderWithStatus) =>
+      !q ||
+      [o.name, o.numberClean, o.customerName ?? "", o.customerEmail ?? "", o.shippingAddress?.city ?? "", noteMap[o.name]?.note ?? ""]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    const pinned = nachsende.map((e) => e.order).filter(matchesQuery);
+    return [...pinned, ...filtered];
+  }, [nachsende, filtered, query, noteMap]);
 
   const localeStr = locale === "de" ? "de-DE" : locale === "tr" ? "tr-TR" : "en-US";
 
@@ -287,7 +309,7 @@ export default function PackList({
           {isRefreshing ? "Lädt…" : t(locale, "shipping.refresh")}
         </button>
         <div className="text-sm text-neutral-500 whitespace-nowrap">
-          {filtered.length} {t(locale, "shipping.col_order").toLowerCase()}
+          {displayOrders.length} {t(locale, "shipping.col_order").toLowerCase()}
         </div>
       </div>
 
@@ -314,133 +336,11 @@ export default function PackList({
         ))}
       </div>
 
-      {/* NACHSENDEN / ERNEUT DRUCKEN — Gruppe ganz oben:
-          teilweise ausgeführte Bestellungen (nur offene Artikel) + als "erneut
-          drucken" freigegebene Problemfälle. */}
-      {nachsende.length > 0 && (
-        <section className="space-y-2 rounded-2xl border-2 border-purple-200 bg-purple-50/40 p-3 md:p-4">
-          <div className="flex items-center gap-2">
-            <Printer size={16} className="text-purple-700" />
-            <h3 className="text-sm font-bold text-neutral-900 uppercase tracking-wide">
-              Nachsenden / Erneut drucken
-            </h3>
-            <span className="text-xs font-semibold text-white bg-purple-600 rounded-full px-2 py-0.5">
-              {nachsende.length}
-            </span>
-          </div>
-          <p className="text-xs text-neutral-500">
-            Teilweise ausgeführte Bestellungen (nur noch <strong>offene</strong> Artikel) und als
-            „erneut drucken" freigegebene Problemfälle. Der Lieferschein enthält nur die noch zu
-            versendenden Artikel.
-          </p>
-          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-            {nachsende.map(({ order: o, partial, ready }) => (
-              <div
-                key={`ns-${o.id}`}
-                className="flex flex-col gap-2 rounded-xl border border-purple-200 bg-white p-3 shadow-sm"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <a
-                      href={`https://admin.shopify.com/store/${SHOPIFY_STORE_HANDLE}/orders/${o.numericId}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-base font-bold text-neutral-900 hover:text-blue-700 hover:underline"
-                      title="In Shopify öffnen"
-                    >
-                      {o.name}
-                    </a>
-                    <div className="text-xs text-neutral-700 truncate">
-                      {o.customerName ?? "—"}
-                      {o.shippingAddress?.city ? ` · ${o.shippingAddress.city}` : ""}
-                    </div>
-                    <div className="text-[11px] text-neutral-400">
-                      {new Date(o.createdAt).toLocaleDateString(localeStr, { day: "2-digit", month: "2-digit" })}{" "}
-                      {new Date(o.createdAt).toLocaleTimeString(localeStr, { hour: "2-digit", minute: "2-digit" })}
-                    </div>
-                  </div>
-                  <div className="flex flex-col items-end gap-1 shrink-0">
-                    {partial && (
-                      <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-blue-600 text-white">
-                        Teilweise ausgeführt
-                      </span>
-                    )}
-                    {ready && (
-                      <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-emerald-600 text-white">
-                        Freigegeben
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="text-xs text-neutral-800">
-                  <span className="font-semibold">{o.totalQuantity} ×</span>{" "}
-                  <span className="text-neutral-600">
-                    {o.lineItems.slice(0, 3).map((li) => li.title).join(", ")}
-                    {o.lineItems.length > 3 ? "…" : ""}
-                  </span>
-                </div>
-                {partial && (
-                  <div className="text-[11px] text-blue-700">
-                    Nur diese {o.totalQuantity} Artikel sind noch offen — der Rest ist bereits versandt.
-                  </div>
-                )}
-
-                <OrderNoteCell orderName={o.name} value={noteMap[o.name] ?? null} onChange={handleNoteChange(o.name)} />
-
-                {o.slipPrintedAt && (
-                  <div className="inline-flex items-center gap-1 text-[11px] text-emerald-700">
-                    <Printer size={11} /> zuletzt gedruckt{" "}
-                    {new Date(o.slipPrintedAt).toLocaleString(localeStr, {
-                      day: "2-digit",
-                      month: "2-digit",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                      timeZone: "Europe/Berlin",
-                    })}{" "}
-                    Uhr
-                    <button
-                      type="button"
-                      onClick={() => handleResetPrint(o.numberClean)}
-                      disabled={isPending}
-                      title="Druck-Status zurücksetzen"
-                      className="ml-0.5 text-neutral-400 hover:text-red-600 disabled:opacity-40"
-                    >
-                      <X size={12} />
-                    </button>
-                  </div>
-                )}
-
-                <div className="mt-auto flex items-center gap-2 pt-1">
-                  <a
-                    href={`/pack/print-all?order=${o.numberClean}`}
-                    target="_blank"
-                    rel="noopener"
-                    className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-purple-600 text-white text-sm font-semibold hover:bg-purple-700 transition"
-                  >
-                    <Printer size={15} /> Lieferschein drucken
-                  </a>
-                  <Link
-                    href={`/pack/${o.numberClean}`}
-                    className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg border border-neutral-300 text-sm text-neutral-700 hover:bg-neutral-50 transition"
-                    title="Bestellung packen"
-                  >
-                    Packen <ArrowRight size={14} />
-                  </Link>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {filtered.length === 0 ? (
-        nachsende.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-neutral-200 p-10 text-center text-neutral-500 shadow-sm">
-            <Package2 className="mx-auto mb-3 text-neutral-300" size={40} />
-            <div>{t(locale, "shipping.empty")}</div>
-          </div>
-        ) : null
+      {displayOrders.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-neutral-200 p-10 text-center text-neutral-500 shadow-sm">
+          <Package2 className="mx-auto mb-3 text-neutral-300" size={40} />
+          <div>{t(locale, "shipping.empty")}</div>
+        </div>
       ) : (
         <>
         {/* MOBIL (iPhone/iPad hochkant): Karten statt Tabelle. Die Tabelle war
@@ -448,13 +348,18 @@ export default function PackList({
             und niemand sah, dass man scrollen kann. Jetzt: Button in voller
             Breite, alles Wichtige auf einen Blick. */}
         <div className="md:hidden space-y-3">
-          {filtered.map((o) => {
+          {displayOrders.map((o) => {
             const stockMissing = o.tags?.includes("Ware nicht vorhanden");
+            const ns = nachsendeInfo.get(o.name);
             return (
               <div
                 key={o.id}
                 className={`rounded-2xl border-2 p-4 shadow-sm ${
-                  stockMissing ? "bg-red-50 border-red-300" : "bg-white border-neutral-200"
+                  ns
+                    ? "bg-purple-50/60 border-purple-300"
+                    : stockMissing
+                    ? "bg-red-50 border-red-300"
+                    : "bg-white border-neutral-200"
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
@@ -476,9 +381,23 @@ export default function PackList({
                     {t(locale, `shipping.status_${o.packStatus}`)}
                   </span>
                 </div>
-                {stockMissing && (
-                  <div className="mt-2 inline-block px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-red-600 text-white">
-                    ⚠ Ware fehlt
+                {(stockMissing || ns) && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1">
+                    {stockMissing && (
+                      <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-red-600 text-white">
+                        ⚠ Ware fehlt
+                      </span>
+                    )}
+                    {ns?.partial && (
+                      <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-blue-600 text-white">
+                        Teilweise ausgeführt
+                      </span>
+                    )}
+                    {ns?.ready && (
+                      <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-emerald-600 text-white">
+                        Freigegeben
+                      </span>
+                    )}
                   </div>
                 )}
                 <div className="mt-2 text-sm text-neutral-800">
@@ -488,6 +407,11 @@ export default function PackList({
                     {o.lineItems.length > 2 ? "…" : ""}
                   </span>
                 </div>
+                {ns?.partial && (
+                  <div className="mt-1 text-[11px] text-blue-700">
+                    Nur diese {o.totalQuantity} Artikel sind noch offen — Rest bereits versandt.
+                  </div>
+                )}
                 {(o.packedBy || o.slipPrintedAt) && (
                   <div className="mt-1 text-xs text-neutral-500 flex flex-wrap gap-x-3">
                     {o.packedBy && <span>{o.packedBy}</span>}
@@ -508,18 +432,7 @@ export default function PackList({
                   </div>
                 )}
                 <div className="mt-2">
-                  <OrderNoteCell
-                    orderName={o.name}
-                    value={noteMap[o.name] ?? null}
-                    onChange={(v) =>
-                      setNoteMap((m) => {
-                        const next = { ...m };
-                        if (v) next[o.name] = v;
-                        else delete next[o.name];
-                        return next;
-                      })
-                    }
-                  />
+                  <OrderNoteCell orderName={o.name} value={noteMap[o.name] ?? null} onChange={handleNoteChange(o.name)} />
                 </div>
                 <div className="mt-3 flex items-center gap-2">
                   <Link
@@ -586,17 +499,18 @@ export default function PackList({
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((o, idx) => {
+                {displayOrders.map((o, idx) => {
                   const stockMissing = o.tags?.includes("Ware nicht vorhanden");
+                  const ns = nachsendeInfo.get(o.name);
                   return (
                   <tr
                     key={o.id}
-                    className={`border-t border-neutral-100 transition hover:bg-amber-50 ${
-                      stockMissing
+                    className={`border-t border-neutral-100 transition ${
+                      ns
+                        ? "bg-purple-50 hover:bg-purple-100"
+                        : stockMissing
                         ? "bg-red-50 hover:bg-red-100"
-                        : idx % 2 === 1
-                        ? "bg-neutral-50/60"
-                        : "bg-white"
+                        : `hover:bg-amber-50 ${idx % 2 === 1 ? "bg-neutral-50/60" : "bg-white"}`
                     }`}
                   >
                     <td className="px-4 py-3 font-medium">
@@ -616,6 +530,22 @@ export default function PackList({
                             title="Ware ist im Lager nicht vorhanden — sobald da, neu packen"
                           >
                             ⚠ Ware fehlt
+                          </span>
+                        )}
+                        {ns?.partial && (
+                          <span
+                            className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-blue-600 text-white"
+                            title="Teilweise ausgeführt — nur die noch offenen Artikel nachsenden"
+                          >
+                            Teilweise ausgeführt
+                          </span>
+                        )}
+                        {ns?.ready && (
+                          <span
+                            className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-emerald-600 text-white"
+                            title="Geklärt — zum erneuten Drucken freigegeben"
+                          >
+                            Freigegeben
                           </span>
                         )}
                       </div>
@@ -647,6 +577,9 @@ export default function PackList({
                         {o.lineItems.slice(0, 2).map((li) => li.title).join(", ")}
                         {o.lineItems.length > 2 ? "…" : ""}
                       </div>
+                      {ns?.partial && (
+                        <div className="text-[11px] text-blue-700 mt-0.5">nur noch offene Artikel</div>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <span
@@ -684,18 +617,7 @@ export default function PackList({
                       )}
                     </td>
                     <td className="px-4 py-3 align-top min-w-[220px] max-w-[320px]">
-                      <OrderNoteCell
-                        orderName={o.name}
-                        value={noteMap[o.name] ?? null}
-                        onChange={(v) =>
-                          setNoteMap((m) => {
-                            const next = { ...m };
-                            if (v) next[o.name] = v;
-                            else delete next[o.name];
-                            return next;
-                          })
-                        }
-                      />
+                      <OrderNoteCell orderName={o.name} value={noteMap[o.name] ?? null} onChange={handleNoteChange(o.name)} />
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-2">
