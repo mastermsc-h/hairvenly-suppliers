@@ -46,6 +46,16 @@ export async function speichereCockpitLayout(layout: CockpitLayout): Promise<Erg
     .filter((it) => WIDGET_IDS.has(it?.i) && zahl(it.x) && zahl(it.y) && zahl(it.w) && zahl(it.h))
     .map((it) => ({ i: it.i, x: it.x, y: it.y, w: it.w, h: it.h }));
   const aus = (Array.isArray(layout?.aus) ? layout.aus : []).filter((id) => WIDGET_IDS.has(id));
+  // Felder, die ein älterer, noch offener Browser-Tab nicht kennt (undefined), aus dem gespeicherten
+  // Stand übernehmen statt sie zu löschen – sonst gehen z. B. die zugeklappten Fenster verloren.
+  const fehlt = layout?.zu === undefined || layout?.vorFokus === undefined || layout?.deckkraft === undefined || layout?.glas === undefined;
+  const alt = fehlt
+    ? (((await createServiceClient().from("cockpit_layout").select("layout").eq("user_id", profile.id).maybeSingle()).data?.layout ?? {}) as Partial<CockpitLayout>)
+    : {};
+  if (layout && layout.zu === undefined) layout.zu = alt.zu;
+  if (layout && layout.vorFokus === undefined) layout.vorFokus = alt.vorFokus;
+  if (layout && layout.deckkraft === undefined) layout.deckkraft = alt.deckkraft;
+  if (layout && layout.glas === undefined) layout.glas = alt.glas;
   const zu = Object.fromEntries(Object.entries(layout?.zu ?? {}).filter(([id, h]) => WIDGET_IDS.has(id) && zahl(h) && h > 0));
   const vorFokus = Array.isArray(layout?.vorFokus)
     ? layout.vorFokus.filter((it) => WIDGET_IDS.has(it?.i) && zahl(it.x) && zahl(it.y) && zahl(it.w) && zahl(it.h)).map((it) => ({ i: it.i, x: it.x, y: it.y, w: it.w, h: it.h }))

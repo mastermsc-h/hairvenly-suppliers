@@ -109,7 +109,22 @@ function baueLayout(gespeichert: CockpitLayout | null, erlaubt: string[]): { ite
   const roh = gespeichert
     ? gespeichert.items.map((it) => (fein ? it : { ...it, y: it.y * RASTER_FAKTOR, h: it.h * RASTER_FAKTOR }))
     : STANDARD_LAYOUT;
-  const gefiltert = roh.filter((it) => ok.has(it.i) && !aus.includes(it.i));
+  let gefiltert = roh.filter((it) => ok.has(it.i) && !aus.includes(it.i));
+  // Reparatur: Fenster mit Balken-Höhe, die nicht als zugeklappt gemerkt sind (z. B. weil ein alter
+  // Browser-Tab ohne Zuklapp-Liste gespeichert hat), bekommen ihre normale Höhe zurück; die Fenster
+  // darunter rücken nach (Reihenfolge bleibt).
+  if (fein) {
+    const zu = gespeichert?.zu ?? {};
+    const flach = new Set(gefiltert.filter((it) => it.h <= ZU_H && !zu[it.i]).map((it) => it.i));
+    if (flach.size) {
+      const repariert = gefiltert.map((it) => {
+        if (!flach.has(it.i)) return it;
+        const std = STANDARD_LAYOUT.find((x) => x.i === it.i);
+        return { ...it, h: Math.max(std?.h ?? 30, MIN_GROESSE[it.i]?.h ?? 0) };
+      });
+      gefiltert = nurPos(freiAufloesen(repariert as Layout, null) as LayoutItem[]);
+    }
+  }
   const basis = [
     ...(fein ? gefiltert : nurPos(verticalCompactor.compact(gefiltert as Layout, SPALTEN) as LayoutItem[])),
     ...roh.filter((it) => ok.has(it.i) && aus.includes(it.i)),
