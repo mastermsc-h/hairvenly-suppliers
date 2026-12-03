@@ -47,9 +47,14 @@ export async function speichereCockpitLayout(layout: CockpitLayout): Promise<Erg
     .map((it) => ({ i: it.i, x: it.x, y: it.y, w: it.w, h: it.h }));
   const aus = (Array.isArray(layout?.aus) ? layout.aus : []).filter((id) => WIDGET_IDS.has(id));
   const zu = Object.fromEntries(Object.entries(layout?.zu ?? {}).filter(([id, h]) => WIDGET_IDS.has(id) && zahl(h) && h > 0));
+  const vorFokus = Array.isArray(layout?.vorFokus)
+    ? layout.vorFokus.filter((it) => WIDGET_IDS.has(it?.i) && zahl(it.x) && zahl(it.y) && zahl(it.w) && zahl(it.h)).map((it) => ({ i: it.i, x: it.x, y: it.y, w: it.w, h: it.h }))
+    : null;
+  const deckkraft = typeof layout?.deckkraft === "number" && Number.isFinite(layout.deckkraft) ? Math.round(Math.max(0.3, Math.min(1, layout.deckkraft)) * 100) / 100 : undefined;
+  const glas = typeof layout?.glas === "number" && Number.isFinite(layout.glas) ? Math.round(Math.max(0, Math.min(30, layout.glas))) : undefined;
   const { error } = await createServiceClient()
     .from("cockpit_layout")
-    .upsert({ user_id: profile.id, layout: { items, aus, adern: layout?.adern !== false, abstand: typeof layout?.abstand === "number" && Number.isFinite(layout.abstand) ? Math.max(4, Math.min(32, Math.round(layout.abstand))) : 12, stil: layout?.stil === "glas" || layout?.stil === "aurora" ? layout.stil : "standard", raster: layout?.raster === 2 ? 2 : undefined, zu }, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
+    .upsert({ user_id: profile.id, layout: { items, aus, adern: layout?.adern !== false, abstand: typeof layout?.abstand === "number" && Number.isFinite(layout.abstand) ? Math.max(4, Math.min(32, Math.round(layout.abstand))) : 12, stil: layout?.stil === "glas" || layout?.stil === "aurora" ? layout.stil : "standard", raster: layout?.raster === 2 ? 2 : undefined, zu, vorFokus, deckkraft, glas }, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 

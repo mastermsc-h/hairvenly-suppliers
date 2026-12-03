@@ -159,8 +159,8 @@
   border-radius: 22px;
   background: var(--ck-panel);
   border: 1px solid rgba(255, 255, 255, 0.9);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(var(--ck-glas, 14px));
+  -webkit-backdrop-filter: blur(var(--ck-glas, 14px));
   box-shadow: 0 1px 2px rgba(60, 40, 120, 0.05), 0 16px 36px -22px rgba(60, 40, 120, 0.35);
   overflow: hidden;
   animation: ck-rein 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) both;
@@ -625,10 +625,10 @@ a.ck-signal:hover { border-color: var(--s); }
   background-attachment: fixed;
 }
 .ck[data-stil="glas"] .ck-panel:not([data-w="hi"]):not([data-w="umsatz"]):not([data-w="sturm"]):not([data-w="newsletter"]):not([data-w="gewerbe"]):not([data-w="team"]):not([data-w="waechter"]):not([data-frei="true"]) {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.6));
+  background: linear-gradient(160deg, rgba(255, 255, 255, calc(var(--ck-deck, 0.86) * 0.95)), rgba(255, 255, 255, calc(var(--ck-deck, 0.86) * 0.7)));
   border: 1px solid rgba(255, 255, 255, 0.95);
-  backdrop-filter: blur(16px) saturate(1.15);
-  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  backdrop-filter: blur(calc(var(--ck-glas, 14px) + 2px)) saturate(1.15);
+  -webkit-backdrop-filter: blur(calc(var(--ck-glas, 14px) + 2px)) saturate(1.15);
   box-shadow:
     0 0 0 0.5px rgba(96, 84, 150, 0.14),
     inset 0 1px 0 #fff,
@@ -644,7 +644,7 @@ a.ck-signal:hover { border-color: var(--s); }
   background:
     radial-gradient(120% 80% at 0% 0%, color-mix(in srgb, var(--w) 17%, transparent), transparent 60%),
     radial-gradient(100% 70% at 100% 100%, color-mix(in srgb, var(--w) 9%, transparent), transparent 60%),
-    rgba(255, 255, 255, 0.9);
+    rgba(255, 255, 255, calc(var(--ck-deck, 0.86) + 0.04));
   border: 1px solid color-mix(in srgb, var(--w) 26%, white);
   box-shadow: 0 1px 2px rgba(60, 40, 120, 0.05), 0 18px 40px -24px color-mix(in srgb, var(--w) 65%, transparent);
 }
@@ -1607,3 +1607,17 @@ details.sk-jahr[open] > summary { padding-bottom: 6px; border-bottom: 1px dashed
 .ck-panel[data-zu="true"] { overflow: hidden; }
 .ck-panel[data-zu="true"] .ck-kopf { border-bottom: 0; }
 .ck-panel[data-zu="true"]:not(:hover) .ck-klapp:first-child { opacity: 0; }
+
+/* Zugeklappte Fenster: einheitlicher heller Balken mit Farbkante und immer sichtbarem Titel
+   (auch bei Fenstern, deren Kopfzeile sonst nur beim Drüberfahren erscheint) */
+.ck .ck-panel[data-zu="true"] {
+  background: rgba(255, 255, 255, 0.94) !important; border: 1px solid rgba(255, 255, 255, 0.95) !important;
+  border-left: 4px solid var(--w, #7c5cff) !important; border-radius: 14px !important;
+  clip-path: none !important; -webkit-mask: none !important; mask: none !important;
+  box-shadow: 0 1px 2px rgba(60, 40, 120, 0.06), 0 10px 22px -18px rgba(60, 40, 120, 0.4) !important;
+  --ck-text: #1f1b3a; --ck-dim: #5b5876; --ck-matt: #8b88a6; color: #1f1b3a;
+}
+.ck .ck-panel[data-zu="true"]::before, .ck .ck-panel[data-zu="true"]::after { display: none !important; }
+.ck .ck-panel[data-zu="true"] .ck-kopf { position: relative !important; opacity: 1 !important; background: transparent !important; border: 0 !important; inset: auto !important; }
+.ck .ck-panel[data-zu="true"] .ck-kopf .ck-titel { display: inline !important; color: #1f1b3a !important; font-family: inherit !important; }
+.ck-knopf-hervor { background: #1f1b3a !important; color: #fff !important; border-color: #1f1b3a !important; }

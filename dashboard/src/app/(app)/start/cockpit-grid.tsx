@@ -241,6 +241,12 @@ export default function CockpitGrid({
   // Zugeklappte Fenster: id → Höhe im aufgeklappten Zustand
   const [zu, setZu] = useState<Record<string, number>>(gespeichert?.zu ?? {});
   const zuRef = useRef(zu);
+  const [vorFokus, setVorFokus] = useState<LayoutItem[] | null>(gespeichert?.vorFokus ?? null);
+  const vorFokusRef = useRef(vorFokus);
+  const [deckkraft, setDeckkraft] = useState(gespeichert?.deckkraft ?? 0.86);
+  const [glas, setGlas] = useState(gespeichert?.glas ?? 14);
+  const deckRef = useRef(deckkraft);
+  const glasRef = useRef(glas);
   // aktuelle Darstellungs-Werte für das (verzögerte) Speichern
   const adernRef = useRef(adern);
   const abstandRef = useRef(abstand);
@@ -272,7 +278,7 @@ export default function CockpitGrid({
     if (timer.current) clearTimeout(timer.current);
     setStatus("speichert");
     timer.current = setTimeout(async () => {
-      const res = await speichereCockpitLayout({ items: neu, aus: neuAus, adern: adernRef.current, abstand: abstandRef.current, stil: stilRef.current, raster: 2, zu: zuRef.current });
+      const res = await speichereCockpitLayout({ items: neu, aus: neuAus, adern: adernRef.current, abstand: abstandRef.current, stil: stilRef.current, raster: 2, zu: zuRef.current, vorFokus: vorFokusRef.current, deckkraft: deckRef.current, glas: glasRef.current });
       setStatus(res.ok ? "gespeichert" : "fehler");
       if (res.ok) setTimeout(() => setStatus((s) => (s === "gespeichert" ? "" : s)), 1800);
     }, 700);
@@ -323,9 +329,14 @@ export default function CockpitGrid({
     if (art === "zu") zuklappen(id);
     else if (art === "auf") aufklappen(id);
     else {
+      // Anordnung vorher merken (nur beim ersten Fokus) → „Alle aufklappen“ stellt sie exakt wieder her
+      if (!vorFokusRef.current) { vorFokusRef.current = items; setVorFokus(items); }
       aufklappen(id);
-      // von unten nach oben zuklappen, damit die Nachrück-Strecken stimmen
       [...sichtbar].filter((x) => x.i !== id).sort((a, b) => b.y - a.y).forEach((x) => zuklappen(x.i));
+      // ordentlich: alles lückenlos nach oben schieben (Reihenfolge bleibt)
+      const kompakt = verticalCompactor.compact(liste.filter((x) => !aus.includes(x.i)) as Layout, SPALTEN);
+      const pos = new Map(kompakt.map((x) => [x.i, x]));
+      liste = liste.map((x) => { const p = pos.get(x.i); return p ? { ...x, x: p.x, y: p.y } : x; });
     }
     zuRef.current = z;
     setZu(z);
@@ -362,6 +373,29 @@ export default function CockpitGrid({
     speichern(neuItems, neuAus);
   };
 
+  /** Alle Fenster wieder aufklappen – nach „Nur dieses offen“ in die Anordnung von vorher. */
+  const alleAufklappen = () => {
+    let liste = vorFokusRef.current ?? items;
+    if (!vorFokusRef.current) {
+      // ohne gemerkte Anordnung: einzeln von oben nach unten aufklappen
+      const z = { ...zu };
+      [...items].filter((x) => z[x.i]).sort((a, b) => a.y - b.y).forEach((x) => { const h = z[x.i]; delete z[x.i]; liste = hoeheAendern(liste, x.i, h); });
+    }
+    // neu eingeblendete Fenster seit dem Fokus behalten
+    const da = new Set(liste.map((x) => x.i));
+    liste = [...liste, ...items.filter((x) => !da.has(x.i))];
+    zuRef.current = {};
+    vorFokusRef.current = null;
+    setZu({});
+    setVorFokus(null);
+    setItems(liste);
+    speichern(liste, aus);
+  };
+  const anzahlZu = Object.keys(zu).filter((id) => !aus.includes(id)).length;
+
+  const deckkraftSetzen = (v: number) => { deckRef.current = v; setDeckkraft(v); speichern(items, aus); };
+  const glasSetzen = (v: number) => { glasRef.current = v; setGlas(v); speichern(items, aus); };
+
   const adernUmschalten = () => {
     adernRef.current = !adern;
     setAdern(!adern);
@@ -388,6 +422,10 @@ export default function CockpitGrid({
     setAdern(true); adernRef.current = true;
     setAbstand(ABSTAND_STANDARD); abstandRef.current = ABSTAND_STANDARD;
     setStil("standard"); stilRef.current = "standard";
+    setZu({}); zuRef.current = {};
+    setVorFokus(null); vorFokusRef.current = null;
+    setDeckkraft(0.86); deckRef.current = 0.86;
+    setGlas(14); glasRef.current = 14;
     if (timer.current) clearTimeout(timer.current);
     const res = await cockpitLayoutZuruecksetzen();
     setStatus(res.ok ? "gespeichert" : "fehler");
@@ -423,13 +461,18 @@ export default function CockpitGrid({
   const reihenfolge = [...sichtbar].sort((a, b) => a.y - b.y || a.x - b.x);
 
   return (
-    <div className="ck" data-anpassen={anpassen} data-geste={geste} data-stil={stil}>
+    <div className="ck" data-anpassen={anpassen} data-geste={geste} data-stil={stil} style={{ ["--ck-panel" as string]: `rgba(255, 255, 255, ${deckkraft})`, ["--ck-deck" as string]: deckkraft, ["--ck-glas" as string]: `${glas}px` }}>
       <div className="ck-top">
         <div>
           <div className="ck-marke-oben">Hairvenly · Überblick</div>
           <div className="ck-gruss">{stunde == null ? "Hallo" : gruss(stunde)}, <b>{name}</b></div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+          {anzahlZu > 0 && (
+            <button type="button" className="ck-knopf ck-knopf-hervor" onClick={alleAufklappen} title={vorFokus ? "Alle Fenster wieder aufklappen – in der Anordnung von vorher" : "Alle zugeklappten Fenster aufklappen"}>
+              <ChevronDown size={15} /> Alle aufklappen ({anzahlZu})
+            </button>
+          )}
           {status && (
             <span className="ck-etikett" style={{ color: status === "fehler" ? "var(--ck-alarm)" : "var(--ck-dim)", display: "inline-flex", gap: 5, alignItems: "center" }} role="status">
               {status === "gespeichert" && <Check size={12} />}
@@ -466,6 +509,28 @@ export default function CockpitGrid({
                   </label>
                   <input id="ck-abstand" type="range" min={4} max={32} step={2} value={abstand} onChange={(e) => abstandSetzen(Number(e.target.value))} style={{ width: "100%" }} />
                   <div className="ck-matt" style={{ fontSize: 11, display: "flex", justifyContent: "space-between" }}><span>eng</span><span>luftig</span></div>
+                  <div className="ck-trenner" />
+                  <label className="ck-menue-zeile" style={{ cursor: "default" }} htmlFor="ck-deckkraft">
+                    <span>Transparenz der Fenster</span>
+                    <span className="ck-mono ck-dim">{Math.round((1 - deckkraft) * 100)} %</span>
+                  </label>
+                  <input id="ck-deckkraft" type="range" min={0} max={70} step={5} value={Math.round((1 - deckkraft) * 100)} onChange={(e) => deckkraftSetzen(Math.round((1 - Number(e.target.value) / 100) * 100) / 100)} style={{ width: "100%" }} />
+                  <div className="ck-matt" style={{ fontSize: 11, display: "flex", justifyContent: "space-between" }}><span>deckend</span><span>durchsichtig</span></div>
+                  <label className="ck-menue-zeile" style={{ cursor: "default", marginTop: 8 }} htmlFor="ck-glas">
+                    <span>Glas-Effekt</span>
+                    <span className="ck-mono ck-dim">{glas === 0 ? "aus" : `${glas} px`}</span>
+                  </label>
+                  <input id="ck-glas" type="range" min={0} max={30} step={2} value={glas} onChange={(e) => glasSetzen(Number(e.target.value))} style={{ width: "100%" }} />
+                  <div className="ck-matt" style={{ fontSize: 11, display: "flex", justifyContent: "space-between" }}><span>klar</span><span>stark verschwommen</span></div>
+                  {anzahlZu > 0 && (
+                    <>
+                      <div className="ck-trenner" />
+                      <button type="button" className="ck-menue-zeile" onClick={() => { alleAufklappen(); setDarstellung(false); }}>
+                        <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}><ChevronDown size={15} /> Alle Fenster aufklappen</span>
+                        <span className="ck-mono ck-dim">{anzahlZu}</span>
+                      </button>
+                    </>
+                  )}
                 </div>
               </>
             )}

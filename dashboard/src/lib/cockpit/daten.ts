@@ -974,6 +974,9 @@ export async function ladeLayout(userId: string): Promise<CockpitLayout | null> 
     stil: l.stil === "glas" || l.stil === "aurora" ? l.stil : "standard",
     raster: l.raster === 2 ? 2 : undefined,
     zu: l.zu && typeof l.zu === "object" ? l.zu : {},
+    vorFokus: Array.isArray(l.vorFokus) ? l.vorFokus : null,
+    deckkraft: typeof l.deckkraft === "number" ? l.deckkraft : undefined,
+    glas: typeof l.glas === "number" ? l.glas : undefined,
   };
 }
 
