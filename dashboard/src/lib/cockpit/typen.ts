@@ -387,7 +387,8 @@ export interface SteuerKasseDaten {
       gewinnBisher: number;
       gewinnJahr: number;
       /** Gewinn je erfasstem Monat (gleiche Rechnung wie Einnahmen & Ausgaben). */
-      monatsGewinne?: Array<{ monat: string; gewinn: number; laufend: boolean }>;
+      /** umsatz/ware/kosten netto wie die Jahrestabelle dort (ware = Wareneinsatz, kosten = alle übrigen Ausgaben). */
+      monatsGewinne?: Array<{ monat: string; gewinn: number; umsatz: number; ware: number; kosten: number; laufend: boolean }>;
       est: number;
       gewst: number;
       vzEst: number;

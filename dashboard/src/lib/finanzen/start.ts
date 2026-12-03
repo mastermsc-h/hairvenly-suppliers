@@ -45,7 +45,8 @@ export interface FinanzStart {
   umsatzMonate: Array<{ monat: string; shop: number; salon: number; vorjahr: number | null }>;
   steuerTermine: Array<{ datum: string; label: string; betrag: number; geschaetzt: boolean }>;
   fixkosten: { summe: number; posten: Array<{ label: string; monat: number; gruppe: "gehalt" | "betrieb" }> };
-  cashflow: Array<{ monat: string; einnahmen: number; ware: number; steuern: number; kosten: number; kredit: number; ueberschuss: number }>;
+  /** Gewinn je Monat des laufenden Jahres — gleiche Rechnung und Zahlen wie Einnahmen & Ausgaben (netto). */
+  gewinnMonate: Array<{ monat: string; umsatz: number; ware: number; kosten: number; gewinn: number; laufend: boolean }>;
   checks: Array<{ titel: string; wert: string; text: string; ampel: Ampel; href: string }>;
   hy: { score: number; delta30: number | null; kg: number; schulden: number } | null;
   /** Einkommen- und Gewerbesteuer des Jahres: gezahlt, offen, Prognose aus dem Gewinn (gleiche Rechnung wie die Steuerkasse). */
@@ -250,27 +251,17 @@ export async function ladeFinanzStart(): Promise<FinanzStart> {
   const fixPosten = posten.filter((x) => x.monat >= 50).sort((a, b) => b.monat - a.monat);
   const fixkosten = { summe: r0(fixPosten.reduce((s, x) => s + x.monat, 0)), posten: fixPosten };
 
-  // ── Cashflow je Monat (Shopify- + Treatwell-Konto; Gehaltskonto über die Überträge) ──
-  const cfMap = new Map<string, FinanzStart["cashflow"][number]>();
-  for (const t of tx) {
-    const iban = t.account_iban ?? "";
-    if (iban.slice(4, 12) === "30020900" || iban === "PAYPAL") continue;
-    const m = t.booking_date.slice(0, 7);
-    if (m < plusMonate(aktMonat, -6) || m >= aktMonat) continue;
-    const k = t.kategorie ?? "unklar";
-    if (k === "umbuchung" || k === "kredit_auszahlung") continue;
-    const c = cfMap.get(m) ?? { monat: m, einnahmen: 0, ware: 0, steuern: 0, kosten: 0, kredit: 0, ueberschuss: 0 };
-    const b = Number(t.amount);
-    if (k.startsWith("ein_")) c.einnahmen += b;
-    else if (k === "aus_wareneinkauf") c.ware += b;
-    else if (k.startsWith("st_")) c.steuern += b;
-    else if (k === "aus_kredit") c.kredit += b;
-    else c.kosten += b;
-    cfMap.set(m, c);
-  }
-  const cashflow = [...cfMap.values()]
-    .map((c) => ({ ...c, einnahmen: r0(c.einnahmen), ware: r0(c.ware), steuern: r0(c.steuern), kosten: r0(c.kosten), kredit: r0(c.kredit), ueberschuss: r0(c.einnahmen + c.ware + c.steuern + c.kosten) }))
-    .sort((a, b) => a.monat.localeCompare(b.monat));
+  // ── Gewinn je Monat: dieselbe Rechnung wie Einnahmen & Ausgaben (über die Steuerkasse, gewinnStand) ──
+  // Früher stand hier der Geldfluss laut Konto — der wich vom Gewinn ab (Ware wird Monate vor dem Verkauf
+  // bezahlt, Steuern zeitversetzt) und wurde als Gewinn gelesen. Geldfluss/Kontostand: Liquiditätsvorschau.
+  const gewinnMonate = (kasse?.jahr.prognose?.monatsGewinne ?? []).map((m) => ({
+    monat: m.monat,
+    umsatz: m.umsatz,
+    ware: m.ware,
+    kosten: m.kosten,
+    gewinn: m.gewinn,
+    laufend: m.laufend,
+  }));
 
   // ── Gesundheits-Check ──
   const checks: FinanzStart["checks"] = [];
@@ -282,14 +273,17 @@ export async function ladeFinanzStart(): Promise<FinanzStart> {
     ampel: tief.saldo < 0 ? "rot" : tief.saldo < e.puffer ? "gelb" : "gruen",
     href: "/finances/liquiditaet",
   });
-  const ue = cashflow.length ? cashflow.reduce((s, c) => s + c.ueberschuss, 0) / cashflow.length : 0;
-  checks.push({
-    titel: "Überschuss im Monat",
-    wert: `${ue >= 0 ? "+" : "−"}${eurKurz(Math.abs(ue))}`,
-    text: `Ø der letzten ${cashflow.length} Monate: Einnahmen minus Ware, Steuern und alle Kosten (vor Kredit-Tilgung)`,
-    ampel: ue < 0 ? "rot" : ue < 10_000 ? "gelb" : "gruen",
-    href: "/finances/overview",
-  });
+  const fertigeMonate = gewinnMonate.filter((m) => !m.laufend).slice(-6);
+  if (fertigeMonate.length) {
+    const ue = fertigeMonate.reduce((s, m) => s + m.gewinn, 0) / fertigeMonate.length;
+    checks.push({
+      titel: "Gewinn im Monat",
+      wert: `${ue >= 0 ? "+" : "−"}${eurKurz(Math.abs(ue))}`,
+      text: `Ø der letzten ${fertigeMonate.length} abgeschlossenen Monate vor Steuern — wie in Einnahmen & Ausgaben`,
+      ampel: ue < 0 ? "rot" : ue < 10_000 ? "gelb" : "gruen",
+      href: "/finances/overview",
+    });
+  }
   if (hy) {
     checks.push({
       titel: "Lieferantenschulden",
@@ -341,7 +335,7 @@ export async function ladeFinanzStart(): Promise<FinanzStart> {
     umsatzMonate,
     steuerTermine,
     fixkosten,
-    cashflow,
+    gewinnMonate,
     checks,
     hy: hy ? { score: hy.score, delta30: hy.delta30, kg: hy.kg, schulden: hy.schuldenEur } : null,
     estGewst: kasse?.jahr ?? null,

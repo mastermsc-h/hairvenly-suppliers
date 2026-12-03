@@ -804,7 +804,8 @@ export const ladeSteuerKasse = cache(async (horizont = 100): Promise<SteuerKasse
       const sa = salon.find((x) => x.monat === ym(r.monat));
       if (!inp.shopManuell && u) inp = { ...inp, shopBrutto: u.netto };
       if (!inp.salonManuell && sa) inp = { ...inp, salonBrutto: sa.brutto };
-      return { monat: r.monat, gewinn: compute(inp, jahrNr).gewinnVorSteuern, daten: r.daten };
+      const c = compute(inp, jahrNr);
+      return { monat: r.monat, gewinn: c.gewinnVorSteuern, umsatz: c.totalNetto, ware: c.matTotalNetto, kosten: c.totalExpensesNetto - c.matTotalNetto, daten: r.daten };
     });
     const stand = gewinnStand(monate, aktMonat);
     if (stand.abgeschlossen && stand.bisMonat !== null && stand.hochrechnung !== null) {
@@ -818,7 +819,7 @@ export const ladeSteuerKasse = cache(async (horizont = 100): Promise<SteuerKasse
         bisMonat: ym(stand.bisMonat),
         gewinnBisher: r0(gewinnBisher),
         gewinnJahr: r0(gewinnJahr),
-        monatsGewinne: monate.map((m) => ({ monat: ym(m.monat), gewinn: r0(m.gewinn), laufend: m.monat >= aktMonat })),
+        monatsGewinne: monate.map((m) => ({ monat: ym(m.monat), gewinn: r0(m.gewinn), umsatz: r0(m.umsatz), ware: r0(m.ware), kosten: r0(m.kosten), laufend: m.monat >= aktMonat })),
         est: r0(tax.estGesamt),
         gewst: r0(tax.gewstJahr),
         vzEst: vz("est"),

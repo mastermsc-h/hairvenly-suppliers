@@ -300,7 +300,7 @@ export default function FinanzStartAnsicht({ d }: { d: FinanzStart }) {
   const fixTop = d.fixkosten.posten.slice(0, 6);
   const fixRest = d.fixkosten.posten.slice(6).reduce((s, x) => s + x.monat, 0);
   const fixDonut = [...fixTop.map((x) => ({ name: x.label, wert: x.monat })), ...(fixRest > 0 ? [{ name: "Übrige", wert: fixRest }] : [])];
-  const cashflow = d.cashflow.map((c) => ({ ...c, ausgaben: c.ware + c.steuern + c.kosten }));
+  const gewinnChart = d.gewinnMonate.map((m) => ({ ...m, ausgaben: -(m.ware + m.kosten) }));
 
   return (
     <div className="min-h-full bg-gradient-to-b from-slate-50 to-white">
@@ -502,64 +502,74 @@ export default function FinanzStartAnsicht({ d }: { d: FinanzStart }) {
         {d.estGewst && <EstGewstKarte j={d.estGewst} />}
 
         <div className="grid gap-6 lg:grid-cols-5">
-          {/* Cashflow */}
+          {/* Gewinn je Monat — dieselben Zahlen wie Einnahmen & Ausgaben */}
           <Karte
             className="lg:col-span-3"
-            titel="Was am Monatsende übrig bleibt"
-            untertitel="Einnahmen, Ausgaben und Überschuss je Monat laut Konto"
+            titel="Gewinn je Monat"
+            untertitel={`${d.gewinnMonate[0]?.monat.slice(0, 4) ?? ""} · netto ohne USt, vor Einkommen- und Gewerbesteuer — wie in Einnahmen & Ausgaben`}
             icon={<TrendingUp size={17} />}
             farbe="bg-teal-100 text-teal-700"
             rechts={<Mehr href="/finances/overview">Einnahmen & Ausgaben</Mehr>}
           >
-            <div className="h-56">
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={cashflow} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
-                  <XAxis dataKey="monat" tickFormatter={mKurz} tickLine={false} axisLine={false} fontSize={12} />
-                  <YAxis tickFormatter={achseK} tickLine={false} axisLine={false} fontSize={11} width={40} />
-                  <ReferenceLine y={0} stroke="#d4d4d4" />
-                  <Tooltip
-                    cursor={{ fill: "rgba(0,0,0,0.03)" }}
-                    formatter={(v, name) => [eur(Number(v)), name === "einnahmen" ? "Einnahmen" : name === "ausgaben" ? "Ausgaben (Ware, Steuern, Kosten)" : "Übrig"]}
-                    labelFormatter={(m) => `${mName(String(m))} ${String(m).slice(0, 4)}`}
-                  />
-                  <Bar dataKey="einnahmen" fill="#a7f3d0" radius={[5, 5, 0, 0]} maxBarSize={26} isAnimationActive={false} />
-                  <Bar dataKey="ausgaben" fill="#fecdd3" radius={[0, 0, 5, 5]} maxBarSize={26} isAnimationActive={false} />
-                  <Line dataKey="ueberschuss" type="monotone" stroke="#0f766e" strokeWidth={2.5} dot={{ r: 4, fill: "#0f766e", stroke: "#fff", strokeWidth: 2 }} isAnimationActive={false} />
-                </ComposedChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="mt-2 overflow-x-auto">
-              <table className="w-full min-w-[420px] text-xs">
-                <thead>
-                  <tr className="text-left text-neutral-400">
-                    <th className="py-1 font-medium">Monat</th>
-                    <th className="py-1 text-right font-medium">Einnahmen</th>
-                    <th className="py-1 text-right font-medium">Ware</th>
-                    <th className="py-1 text-right font-medium">Steuern</th>
-                    <th className="py-1 text-right font-medium">Kosten</th>
-                    <th className="py-1 text-right font-medium">Übrig</th>
-                  </tr>
-                </thead>
-                <tbody className="tabular-nums">
-                  {[...d.cashflow].reverse().map((c) => (
-                    <tr key={c.monat} className="border-t border-neutral-100">
-                      <td className="py-1 text-neutral-700">{mKurz(c.monat)}</td>
-                      <td className="py-1 text-right text-neutral-900">{kEur(c.einnahmen)}</td>
-                      <td className="py-1 text-right text-neutral-500">{kEur(c.ware)}</td>
-                      <td className="py-1 text-right text-neutral-500">{kEur(c.steuern)}</td>
-                      <td className="py-1 text-right text-neutral-500">{kEur(c.kosten)}</td>
-                      <td className="py-1 text-right">
-                        <span className={`rounded-full px-1.5 py-px font-semibold ${c.ueberschuss >= 0 ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>{c.ueberschuss >= 0 ? "+" : ""}{kEur(c.ueberschuss)}</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="mt-2 text-[11px] text-neutral-400">
-              Shopify- und Treatwell-Konto; Gehälter, Miete usw. über die Überträge aufs Gehaltskonto. Ware schwankt stark (Black-Friday-Vorrat, Raten). Ohne Kredit-Tilgung
-              und interne Umbuchungen.
-            </p>
+            {d.gewinnMonate.length === 0 ? (
+              <p className="text-sm text-neutral-500">Für dieses Jahr sind in Einnahmen &amp; Ausgaben noch keine Monate erfasst.</p>
+            ) : (
+              <>
+                <div className="h-56">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <ComposedChart data={gewinnChart} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
+                      <XAxis dataKey="monat" tickFormatter={mKurz} tickLine={false} axisLine={false} fontSize={12} />
+                      <YAxis tickFormatter={achseK} tickLine={false} axisLine={false} fontSize={11} width={40} />
+                      <ReferenceLine y={0} stroke="#d4d4d4" />
+                      <Tooltip
+                        cursor={{ fill: "rgba(0,0,0,0.03)" }}
+                        formatter={(v, name) => [eur(Number(v)), name === "umsatz" ? "Umsatz (netto)" : name === "ausgaben" ? "Wareneinsatz + Kosten" : "Gewinn"]}
+                        labelFormatter={(m) => `${mName(String(m))} ${String(m).slice(0, 4)}`}
+                      />
+                      <Bar dataKey="umsatz" fill="#a7f3d0" radius={[5, 5, 0, 0]} maxBarSize={26} isAnimationActive={false} />
+                      <Bar dataKey="ausgaben" fill="#fecdd3" radius={[0, 0, 5, 5]} maxBarSize={26} isAnimationActive={false} />
+                      <Line dataKey="gewinn" type="monotone" stroke="#0f766e" strokeWidth={2.5} dot={{ r: 4, fill: "#0f766e", stroke: "#fff", strokeWidth: 2 }} isAnimationActive={false} />
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="mt-2 overflow-x-auto">
+                  <table className="w-full min-w-[420px] text-xs">
+                    <thead>
+                      <tr className="text-left text-neutral-400">
+                        <th className="py-1 font-medium">Monat</th>
+                        <th className="py-1 text-right font-medium">Umsatz</th>
+                        <th className="py-1 text-right font-medium">Wareneinsatz</th>
+                        <th className="py-1 text-right font-medium">Kosten</th>
+                        <th className="py-1 text-right font-medium">Gewinn</th>
+                      </tr>
+                    </thead>
+                    <tbody className="tabular-nums">
+                      {[...d.gewinnMonate].reverse().map((m) => (
+                        <tr key={m.monat} className="border-t border-neutral-100">
+                          <td className="py-1 text-neutral-700">
+                            {mKurz(m.monat)}
+                            {m.laufend && <span className="ml-1 text-[10px] text-amber-600">läuft</span>}
+                          </td>
+                          <td className="py-1 text-right text-neutral-900">{kEur(m.umsatz)}</td>
+                          <td className="py-1 text-right text-neutral-500">−{kEur(m.ware)}</td>
+                          <td className="py-1 text-right text-neutral-500">−{kEur(m.kosten)}</td>
+                          <td className="py-1 text-right">
+                            <span className={`rounded-full px-1.5 py-px font-semibold ${m.gewinn >= 0 ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>
+                              {m.gewinn >= 0 ? "+" : ""}
+                              {kEur(m.gewinn)}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="mt-2 text-[11px] text-neutral-400">
+                  Wareneinsatz = verkaufte Ware zum Einkaufspreis (nicht die Zahlungen an Lieferanten). Der Geldfluss auf dem Konto weicht davon ab, weil
+                  Ware Monate vor dem Verkauf bezahlt wird und Steuern zeitversetzt abgehen — den zeigt die Liquiditätsvorschau.
+                </p>
+              </>
+            )}
           </Karte>
 
           {/* Steuertermine */}
