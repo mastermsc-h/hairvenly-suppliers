@@ -17,6 +17,7 @@ import {
   updateShippingAddress,
   refreshSessionSnapshot,
   fetchSessionState,
+  reopenPackSession,
   type PhotoSkipReason,
 } from "@/lib/actions/pack";
 import CelebrationOverlay from "../celebration-overlay";
@@ -561,6 +562,18 @@ export default function PackMode({
         }
         return;
       }
+      // Versendete Session gesperrt: Scannen/Bestätigen erst nach explizitem
+      // „Erneut bearbeiten". Verhindert, dass ein Scan/Fehlklick eine
+      // abgeschlossene Bestellung verändert (passierte bei #28694). Order-QR
+      // zum Wegnavigieren bleibt oben erlaubt.
+      if (status === "shipped") {
+        playBeep(false);
+        setFlash({
+          kind: "mismatch",
+          message: 'Bereits versendet — zum Nachsenden oben „Erneut bearbeiten" klicken.',
+        });
+        return;
+      }
       // Universeller Zubehör-Code → nächste offene NICHT-Extension-Position
       // komplett bestätigen (Extensions ausgeschlossen, die brauchen ihren
       // echten Barcode). So geht Zubehör/Pflege/Schulungen ohne Tippen weiter.
@@ -762,6 +775,30 @@ export default function PackMode({
       });
     },
     [sessionId, refreshHistory],
+  );
+
+  // Versendete Session bewusst wieder zum Bearbeiten öffnen (Nachsenden/Umtausch/
+  // Korrektur). Setzt Status zurück auf in_progress — erst dann greifen Scannen,
+  // Zurücksetzen und Manuell-Bestätigen wieder.
+  const handleReopen = useCallback(() => {
+    startTransition(async () => {
+      const res = await reopenPackSession(orderName);
+      if (res.success) {
+        lastMutationRef.current = Date.now();
+        setStatus("in_progress");
+        setFlash({ kind: "match", message: "Erneut geöffnet — du kannst jetzt nachsenden/korrigieren." });
+      } else {
+        setFlash({ kind: "mismatch", message: res.error ?? "Konnte nicht erneut öffnen" });
+      }
+    });
+  }, [orderName]);
+
+  // Scan-Verlauf über mehrere Tage? Dann Datum mitzeigen — sonst sehen z.B.
+  // Scans vom 16.11. und eine Manuell-Bestätigung vom 2.12. wie derselbe Tag aus
+  // (nur Uhrzeit), was zu „wer hat das wann gemacht?"-Verwirrung führt.
+  const historySpansDays = useMemo(
+    () => new Set(scanHistory.map((s) => new Date(s.scannedAt).toDateString())).size > 1,
+    [scanHistory],
   );
 
   function handleScan(e: React.FormEvent) {
@@ -1292,6 +1329,28 @@ export default function PackMode({
             <div className="text-xs font-medium text-neutral-600 uppercase tracking-wide mb-3">
               {t(locale, "shipping.expected_items")}
             </div>
+            {status === "shipped" && (
+              <div className="mb-4 rounded-xl border-2 border-amber-300 bg-amber-50 p-3">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle size={18} className="text-amber-700 shrink-0 mt-0.5" />
+                  <div className="text-sm text-amber-900">
+                    <div className="font-semibold">Diese Bestellung wurde bereits versendet.</div>
+                    <div className="text-xs mt-0.5 text-amber-800">
+                      Für Nachsenden/Umtausch oder eine Korrektur zuerst erneut öffnen — erst dann
+                      sind Scannen, Zurücksetzen und Bestätigen wieder aktiv. (Verhindert, dass ein
+                      Scan oder Fehlklick eine abgeschlossene Bestellung verändert.)
+                    </div>
+                  </div>
+                </div>
+                <button
+                  onClick={handleReopen}
+                  disabled={isPending}
+                  className="mt-2 w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700 transition disabled:opacity-50"
+                >
+                  <RotateCcw size={15} /> Erneut bearbeiten
+                </button>
+              </div>
+            )}
             <div className="space-y-4">
               {expectedItems.map((it, idx) => {
                 const counterKey = it.barcode || `manual:${idx}`;
@@ -1385,15 +1444,15 @@ export default function PackMode({
                         {got > 0 && (
                           <button
                             onClick={() => handleResetItem(idx)}
-                            disabled={isPending}
-                            className="text-[11px] text-neutral-500 hover:text-red-700 hover:underline flex items-center gap-1 disabled:opacity-50"
-                            title="Diese Position zurücksetzen"
+                            disabled={isPending || status === "shipped"}
+                            className="text-[11px] text-neutral-500 hover:text-red-700 hover:underline flex items-center gap-1 disabled:opacity-40 disabled:no-underline disabled:cursor-not-allowed"
+                            title={status === "shipped" ? "Bereits versendet — erst erneut bearbeiten" : "Diese Position zurücksetzen"}
                           >
                             <RotateCcw size={11} />
                             Zurücksetzen
                           </button>
                         )}
-                        {!done && !(manualForms[idx]?.open) && (
+                        {!done && !(manualForms[idx]?.open) && status !== "shipped" && (
                           <button
                             onClick={() => setManualOpen(idx, true)}
                             className="text-[11px] text-amber-700 hover:text-amber-900 hover:underline"
@@ -1455,7 +1514,7 @@ export default function PackMode({
                                 </div>
                                 <button
                                   onClick={() => handleManualConfirm(idx)}
-                                  disabled={isPending || !allChecked}
+                                  disabled={isPending || !allChecked || status === "shipped"}
                                   className="mt-3 w-full flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 transition disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                   <Check size={14} />
@@ -1523,12 +1582,20 @@ export default function PackMode({
                   return (
                     <div key={s.id} className={`flex items-center gap-2 px-2 py-1 rounded ${cls}`}>
                       {icon}
-                      <span className="text-neutral-500 w-20 shrink-0">
-                        {new Date(s.scannedAt).toLocaleTimeString(locale === "de" ? "de-DE" : "en-US", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                          second: "2-digit",
-                        })}
+                      <span className={`text-neutral-500 shrink-0 ${historySpansDays ? "w-32" : "w-20"}`}>
+                        {historySpansDays
+                          ? new Date(s.scannedAt).toLocaleString(locale === "de" ? "de-DE" : "en-US", {
+                              day: "2-digit",
+                              month: "2-digit",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                              second: "2-digit",
+                            })
+                          : new Date(s.scannedAt).toLocaleTimeString(locale === "de" ? "de-DE" : "en-US", {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                              second: "2-digit",
+                            })}
                       </span>
                       <span className="w-20 shrink-0 truncate text-neutral-700">{s.scannedBarcode}</span>
                       <span className="flex-1 truncate">

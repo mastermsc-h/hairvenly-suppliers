@@ -358,6 +358,14 @@ export async function recordPackScan(
     throw new Error("Session nicht gefunden");
   }
 
+  // Versendete Session NICHT still verändern — sonst landen Scans/Bestätigungen
+  // auf einer abgeschlossenen Bestellung (passierte bei #28694). Zum Nachsenden/
+  // Korrigieren muss explizit „Erneut bearbeiten" (reopenPackSession) geklickt
+  // werden, das setzt den Status zurück auf in_progress.
+  if (session.status === "shipped") {
+    throw new Error('Bestellung ist bereits versendet — zuerst „Erneut bearbeiten" klicken.');
+  }
+
   const expected = (session.expected_items as ExpectedItem[]) ?? [];
 
   // Bestehende Match-Scans zählen
@@ -516,6 +524,12 @@ export async function recordManualConfirm(
     .eq("id", sessionId)
     .single();
   if (sErr || !session) throw new Error("Session nicht gefunden");
+
+  // Versendete Session nicht still verändern (siehe recordPackScan) — zum
+  // Nachsenden/Korrigieren erst „Erneut bearbeiten" (reopenPackSession).
+  if (session.status === "shipped") {
+    throw new Error('Bestellung ist bereits versendet — zuerst „Erneut bearbeiten" klicken.');
+  }
 
   const expected = (session.expected_items as ExpectedItem[]) ?? [];
   const item = expected[itemIndex];
@@ -763,10 +777,13 @@ export async function resetItemConfirms(
   const supabase = await createClient();
   const { data: session } = await supabase
     .from("pack_sessions")
-    .select("expected_items")
+    .select("status, expected_items")
     .eq("id", sessionId)
     .single();
   if (!session) return { success: false, error: "Session nicht gefunden", scannedCounts: {} };
+  if (session.status === "shipped") {
+    return { success: false, error: 'Bereits versendet — zuerst „Erneut bearbeiten" klicken.', scannedCounts: {} };
+  }
 
   const expected = (session.expected_items as ExpectedItem[]) ?? [];
   const item = expected[itemIndex];
