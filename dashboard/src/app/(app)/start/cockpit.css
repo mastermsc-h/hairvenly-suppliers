@@ -1600,3 +1600,9 @@ details.sk-jahr[open] > summary { padding-bottom: 6px; border-bottom: 1px dashed
 .fw-knoten, .fw-haupt { touch-action: none; user-select: none; }
 .fw-knoten:active, .fw-haupt:active { cursor: grabbing; }
 .fw-haupt { cursor: grab; }
+/* Zuklappen: Knöpfe erscheinen beim Drüberfahren; zugeklappt nur die Kopfzeile */
+.ck-klapp { opacity: 0; transition: opacity 0.15s; }
+.ck-panel:hover .ck-klapp, .ck[data-anpassen="true"] .ck-klapp, .ck-panel[data-zu="true"] .ck-klapp { opacity: 1; }
+.ck-panel[data-zu="true"] { overflow: hidden; }
+.ck-panel[data-zu="true"] .ck-kopf { border-bottom: 0; }
+.ck-panel[data-zu="true"]:not(:hover) .ck-klapp:first-child { opacity: 0; }

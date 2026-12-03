@@ -53,6 +53,8 @@ export interface CockpitLayout {
   stil?: KachelStil;
   /** Rasterversion: 2 = feine 10-px-Zeilen, frei platzierbar. Fehlt = alte 40-px-Zeilen. */
   raster?: number;
+  /** Zugeklappte Fenster: id → Höhe im aufgeklappten Zustand (Rasterzeilen). */
+  zu?: Record<string, number>;
 }
 
 export type KachelStil = "standard" | "glas" | "aurora";

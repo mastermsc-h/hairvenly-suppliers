@@ -9,7 +9,7 @@ import {
   Activity, BadgePercent, CheckSquare, Compass, Eye, EyeOff, Flag, Gauge, Globe2, Camera, Newspaper, Repeat, Smile, Sprout, Images, CloudSun, CloudLightning, Inbox, Target, Megaphone, PackageX, HeartPulse, Lightbulb, MessageSquare,
   MousePointerClick, Landmark, Clapperboard, Briefcase, Stamp, ShieldCheck, RotateCcw, Settings2, SlidersHorizontal, Zap, ShoppingBag, StickyNote, TrendingUp, Wallet, Waves, Check, GripVertical, BrainCircuit, ShieldAlert, FileWarning } from "lucide-react";
 import { cockpitLayoutZuruecksetzen, speichereCockpitLayout } from "@/lib/actions/cockpit";
-import { Plus, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Focus, Plus, X } from "lucide-react";
 import { KACHEL_STILE, MIN_GROESSE, RASTER_FAKTOR, STANDARD_LAYOUT, WIDGETS, type CockpitLayout, type KachelStil, type LayoutItem } from "@/lib/cockpit/typen";
 import Adern from "./adern";
 import "./cockpit.css";
@@ -28,6 +28,8 @@ const FREI = new Set(["hailey", "pflanze", "polaroid", "wetter"]);
 const NEU_OBEN = new Set(["zahlwarn", "ustwarn"]);
 
 const SPALTEN = 12;
+/** Höhe eines zugeklappten Fensters (Rasterzeilen à 10 px): nur die Kopfzeile. */
+const ZU_H = 6;
 /** Feines Raster: 10-px-Zeilen ohne senkrechten Rand. Der sichtbare Abstand nach unten entsteht,
  *  weil jedes Fenster um „abstand" kürzer ist als sein Rasterplatz (CSS). So bleibt ein Fenster
  *  genau dort, wo man es loslässt (kein automatisches Hochrutschen). */
@@ -236,6 +238,9 @@ export default function CockpitGrid({
   const [abstand, setAbstand] = useState(gespeichert?.abstand ?? ABSTAND_STANDARD);
   const [stil, setStil] = useState<KachelStil>(gespeichert?.stil ?? "standard");
   const [darstellung, setDarstellung] = useState(false);
+  // Zugeklappte Fenster: id → Höhe im aufgeklappten Zustand
+  const [zu, setZu] = useState<Record<string, number>>(gespeichert?.zu ?? {});
+  const zuRef = useRef(zu);
   // aktuelle Darstellungs-Werte für das (verzögerte) Speichern
   const adernRef = useRef(adern);
   const abstandRef = useRef(abstand);
@@ -267,14 +272,66 @@ export default function CockpitGrid({
     if (timer.current) clearTimeout(timer.current);
     setStatus("speichert");
     timer.current = setTimeout(async () => {
-      const res = await speichereCockpitLayout({ items: neu, aus: neuAus, adern: adernRef.current, abstand: abstandRef.current, stil: stilRef.current, raster: 2 });
+      const res = await speichereCockpitLayout({ items: neu, aus: neuAus, adern: adernRef.current, abstand: abstandRef.current, stil: stilRef.current, raster: 2, zu: zuRef.current });
       setStatus(res.ok ? "gespeichert" : "fehler");
       if (res.ok) setTimeout(() => setStatus((s) => (s === "gespeichert" ? "" : s)), 1800);
     }, 700);
   }, []);
 
   const sichtbar = items.filter((it) => !aus.includes(it.i));
-  const layout: Layout = sichtbar.map((it) => ({ ...it, minW: MIN_GROESSE[it.i]?.w ?? 2, minH: MIN_GROESSE[it.i]?.h ?? 2 * RASTER_FAKTOR }));
+  const layout: Layout = sichtbar.map((it) => (zu[it.i]
+    ? { ...it, h: ZU_H, minW: MIN_GROESSE[it.i]?.w ?? 2, minH: ZU_H, maxH: ZU_H, isResizable: false }
+    : { ...it, minW: MIN_GROESSE[it.i]?.w ?? 2, minH: MIN_GROESSE[it.i]?.h ?? 2 * RASTER_FAKTOR }));
+
+  /**
+   * Höhe eines Fensters ändern (zu-/aufklappen): Fenster, die darunter in denselben Spalten liegen,
+   * rücken um die Differenz mit (nach oben beim Zuklappen, nach unten beim Aufklappen); übrige
+   * Überlappungen löst freiAufloesen.
+   */
+  const hoeheAendern = (liste: LayoutItem[], id: string, neueH: number): LayoutItem[] => {
+    const it = liste.find((x) => x.i === id);
+    if (!it || it.h === neueH) return liste;
+    const diff = neueH - it.h;
+    const unten = it.y + it.h;
+    const neu = liste.map((x) => {
+      if (x.i === id) return { ...x, h: neueH };
+      const spalten = x.x < it.x + it.w && x.x + x.w > it.x;
+      return spalten && x.y >= unten ? { ...x, y: Math.max(0, x.y + diff) } : x;
+    });
+    const aufgeloest = freiAufloesen(neu.filter((x) => !aus.includes(x.i)) as Layout, null);
+    const pos = new Map(aufgeloest.map((x) => [x.i, x]));
+    return neu.map((x) => { const p = pos.get(x.i); return p ? { ...x, y: p.y } : x; });
+  };
+
+  /** Fenster zu- oder aufklappen; mit nurDieses werden alle anderen zugeklappt. */
+  const klappen = (id: string, art: "zu" | "auf" | "nurDieses") => {
+    let liste = items;
+    const z = { ...zu };
+    const zuklappen = (wid: string) => {
+      if (z[wid]) return;
+      const it = liste.find((x) => x.i === wid);
+      if (!it) return;
+      z[wid] = it.h;
+      liste = hoeheAendern(liste, wid, ZU_H);
+    };
+    const aufklappen = (wid: string) => {
+      if (!z[wid]) return;
+      const h = z[wid];
+      delete z[wid];
+      liste = hoeheAendern(liste, wid, h);
+    };
+    if (art === "zu") zuklappen(id);
+    else if (art === "auf") aufklappen(id);
+    else {
+      aufklappen(id);
+      // von unten nach oben zuklappen, damit die Nachrück-Strecken stimmen
+      [...sichtbar].filter((x) => x.i !== id).sort((a, b) => b.y - a.y).forEach((x) => zuklappen(x.i));
+    }
+    zuRef.current = z;
+    setZu(z);
+    setItems(liste);
+    speichern(liste, aus);
+  };
 
   /** Nach Ziehen/Größe ändern: Positionen übernehmen und speichern. */
   const uebernehmen = (l: Layout) => {
@@ -341,18 +398,24 @@ export default function CockpitGrid({
     if (!w) return null;
     const Icon = ICONS[id] ?? Activity;
     return (
-      <section className="ck-panel" data-w={id} data-frei={FREI.has(id)} style={{ ["--ck-i" as string]: i }} aria-label={w.name}>
-        <header className={`ck-kopf ${schmal ? "" : "ck-griff"}`} title={schmal ? undefined : "Ziehen zum Verschieben"}>
+      <section className="ck-panel" data-w={id} data-frei={FREI.has(id)} data-zu={!!zu[id]} style={{ ["--ck-i" as string]: i }} aria-label={w.name}>
+        <header className={`ck-kopf ${schmal ? "" : "ck-griff"}`} title={schmal ? undefined : "Ziehen zum Verschieben · Doppelklick klappt zu/auf"} onDoubleClick={() => klappen(id, zu[id] ? "auf" : "zu")}>
           <span className="ck-abzeichen"><Icon size={15} /></span>
           <span className="ck-titel">{w.name}</span>
           <div className="ck-kopf-rechts">
+            <button type="button" className="ck-icon-knopf ck-kein-zug ck-klapp" aria-label={`Nur ${w.name} offen lassen`} title="Nur dieses Fenster offen – alle anderen zuklappen" onClick={() => klappen(id, "nurDieses")}>
+              <Focus size={14} />
+            </button>
+            <button type="button" className="ck-icon-knopf ck-kein-zug ck-klapp" aria-label={zu[id] ? `${w.name} aufklappen` : `${w.name} zuklappen`} title={zu[id] ? "Aufklappen" : "Zuklappen"} onClick={() => klappen(id, zu[id] ? "auf" : "zu")}>
+              {zu[id] ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+            </button>
             <button type="button" className="ck-icon-knopf ck-rot ck-kein-zug ck-entfernen" aria-label={`${w.name} entfernen`} title="Fenster entfernen (über ein Plus oder „Anpassen“ wieder holen)" onClick={() => umschalten(id)}>
               <X size={14} />
             </button>
             {!schmal && <GripVertical size={14} style={{ color: "var(--ck-matt)" }} />}
           </div>
         </header>
-        <div className="ck-inhalt">{inhalte[id]}</div>
+        {!zu[id] && <div className="ck-inhalt">{inhalte[id]}</div>}
       </section>
     );
   };
