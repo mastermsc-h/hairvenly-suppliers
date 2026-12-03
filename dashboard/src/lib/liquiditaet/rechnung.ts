@@ -686,7 +686,7 @@ export interface LiqRohdaten {
     sollFaellig?: Record<string, string>;
   };
   /** Physischer Lagerbestand je Qualität (Inventar-Tabs) — nur auf der Liquiditätsseite geladen. */
-  lagerKg?: { glatt: number; wellig: number; stand: string | null } | null;
+  lagerKg?: { glatt: number; wellig: number; stand: string | null; /** gesetzt, wenn ein Ersatzwert gilt (Sheet unvollständig) */ ersatz?: string | null } | null;
   /** Hochrechnung ESt/GewSt des laufenden Jahres (Finanzübersicht) — nur auf der Liquiditätsseite geladen. */
   steuerPrognose?: { jahr: number; est: number; gewst: number; vzEst: number; vzGewst: number; nachEst: number; nachGewst: number; gewinnJahr: number; monate: number } | null;
   nachbestellung: {

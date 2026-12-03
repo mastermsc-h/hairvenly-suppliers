@@ -2,6 +2,7 @@ import { google } from "googleapis";
 import { readFileSync } from "fs";
 import path from "path";
 import type { StockAssessment } from "./stock-criticality";
+import { LAST_COLLECTION, MIN_INVENTORY_ROWS_PER_SHEET } from "@/lib/reservations/stock-match";
 
 // ── Auth (shared with google-sheets.ts) ────────────────────────
 
@@ -185,8 +186,10 @@ export interface TotalStockKg {
   uzbekKg: number;
   totalKg: number;
   lastUpdated: string | null;
-  /** true wenn mindestens ein Tab nicht gelesen werden konnte (Sheet leer/fehlt) */
+  /** true wenn mindestens ein Tab nicht gelesen werden konnte oder unvollständig ist (Refresh läuft/abgebrochen) */
   partial: boolean;
+  /** Warum unvollständig (je Tab), leer wenn alles da ist. */
+  probleme?: string[];
 }
 
 /**
@@ -199,8 +202,16 @@ export async function getTotalStockKg(): Promise<TotalStockKg> {
 
   const read = async (tab: "Russisch - GLATT" | "Usbekisch - WELLIG"): Promise<number> => {
     try {
-      const { rows, lastUpdated } = await readInventorySheet(tab);
+      const { rows, lastUpdated, completedCollections } = await readInventorySheet(tab);
       if (lastUpdated && !result.lastUpdated) result.lastUpdated = lastUpdated;
+      // Halbe Tabelle (Refresh läuft oder ist abgebrochen, z.B. 02.12.2026: GLATT nur 100 Zeilen/62 kg statt ~300 kg)
+      // → wie beim Lager-Check der Warteliste: letzte Collection muss fertig sein, genug Zeilen da sein.
+      const letzte = LAST_COLLECTION[tab === "Russisch - GLATT" ? "ru" : "uz"].toLowerCase();
+      const fertig = completedCollections.some((c) => c.trim().toLowerCase() === letzte);
+      if (!fertig || rows.length <= MIN_INVENTORY_ROWS_PER_SHEET) {
+        result.partial = true;
+        result.probleme = [...(result.probleme ?? []), `${tab} unvollständig (${rows.length} Zeilen, ${fertig ? "" : "letzte Collection fehlt, "}Stand ${lastUpdated ?? "?"})`];
+      }
       return rows.reduce((sum, r) => sum + (r.totalWeight || 0), 0) / 1000;
     } catch (e) {
       console.warn(`[getTotalStockKg] ${tab} nicht lesbar:`, e instanceof Error ? e.message : e);

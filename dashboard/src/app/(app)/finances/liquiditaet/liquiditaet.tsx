@@ -1524,6 +1524,7 @@ function NachbestellLeiste({
         {zeile("glatt", "Glatt (Amanda)", e.nachbestellungenEinrechnen)}
         {zeile("wellig", "Wellig (Ebru)", e.ebruNachbestellungenEinrechnen)}
       </div>
+      {roh.lagerKg?.ersatz && <p className="mt-1 text-[11px] font-medium text-amber-700">⚠ {roh.lagerKg.ersatz}.</p>}
       <p className="mt-1 text-[11px] text-neutral-400">
         Summe über alle Produkte einer Qualität: einzelne Topseller können früher ausgehen, Ladenhüter zählen nicht als Vorrat. Leer = alle Nachbestellungen dieser Menge eingerechnet.
         {p.bedarf && " Mit „Nur das Nötigste“ gilt dessen Bestellplan."}
