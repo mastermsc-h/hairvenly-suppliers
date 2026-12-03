@@ -72,8 +72,10 @@ export function toSuggestionRows(candidates: DosaCandidate[], res: DosaResult): 
     const r = res.rows[i];
     if (!r || r.zugeteilt <= 0) return;
     let colorCode = String(c.product || "").trim();
+    if (!colorCode) return;
+    // Ab "#" wie importSuggestions. Titel OHNE "#" (z.B. "Soft Blond Balayage | …") NICHT
+    // verwerfen — sonst verschwindet die Menge still; der Katalog-Abgleich meldet sie notfalls.
     const h = colorCode.indexOf("#");
-    if (h < 0) return; // wie importSuggestions: ohne "#" kein Import
     if (h > 0) colorCode = colorCode.substring(h);
     out.push({
       method: String(c.method || "").trim(),

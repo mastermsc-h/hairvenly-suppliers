@@ -388,7 +388,12 @@ export default function WizardForm({ suppliers, catalogs, locale, stockSheetId }
           const foundColor = matchColor(fallbackLength.colors, sheetColor);
           if (foundColor) {
             const key = `${catalogMethod.id}-${fallbackLength.id}-${foundColor.id}`;
-            if (!seen.has(key)) {
+            const dup = seen.has(key) ? newItems.find((it) => it.method === catalogMethod.id && it.length === fallbackLength.id && it.colorId === foundColor.id) : undefined;
+            if (dup) {
+              // Gleiche Katalog-Position zweimal → Mengen addieren statt die zweite still zu verwerfen
+              dup.quantity += suggestion.orderQty;
+              matched++;
+            } else if (!seen.has(key)) {
               seen.add(key);
               matched++;
               newItems.push({
@@ -408,7 +413,12 @@ export default function WizardForm({ suppliers, catalogs, locale, stockSheetId }
 
         if (foundColor) {
           const key = `${catalogMethod.id}-${catalogLength.id}-${foundColor.id}`;
-          if (!seen.has(key)) {
+          const dup = seen.has(key) ? newItems.find((it) => it.method === catalogMethod.id && it.length === catalogLength.id && it.colorId === foundColor.id) : undefined;
+          if (dup) {
+            // Gleiche Katalog-Position zweimal → Mengen addieren statt die zweite still zu verwerfen
+            dup.quantity += suggestion.orderQty;
+            matched++;
+          } else if (!seen.has(key)) {
             seen.add(key);
             matched++;
             newItems.push({

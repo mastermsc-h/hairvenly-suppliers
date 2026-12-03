@@ -43,8 +43,12 @@ for (const f of fixtures) {
 
   // 1b) Import-Format (Live-Übernahme): gleiche Menge wie Zuteilung, Farbcode ab "#", nur positive Mengen
   const rows = S.toSuggestionRows(candidates, res);
-  check(`${f}: Import-Zeilen Summe`, rows.reduce((s, r) => s + r.orderQty, 0), candidates.reduce((s, c, i) => s + (String(c.product || "").includes("#") ? res.rows[i].zugeteilt : 0), 0));
-  ok(`${f}: Import-Zeilen Format`, rows.every((r) => r.colorCode.startsWith("#") && r.orderQty > 0 && r.method));
+  // Volle Menge muss ankommen — auch Titel ohne "#" (Soft Blond Balayage …) dürfen nicht still fehlen
+  check(`${f}: Import-Zeilen Summe = Zuteilung`, rows.reduce((s, r) => s + r.orderQty, 0), res.total);
+  ok(`${f}: Import-Zeilen Format`, rows.every((r) => r.colorCode && r.orderQty > 0 && r.method && (r.colorCode.startsWith("#") || !r.colorCode.includes("#"))));
+  // Breite-Modus ebenso
+  const rbx = D.allocateDoSA(candidates, config.budgetG, config, { breite: { reichweitenAusgleich: true } });
+  check(`${f}: Import-Zeilen Summe = Zuteilung (Breite)`, S.toSuggestionRows(candidates, rbx).reduce((s, r) => s + r.orderQty, 0), rbx.total);
   const sum = S.summarizeDoSA(candidates, res);
   check(`${f}: Summary total`, sum.totalG, res.total);
 

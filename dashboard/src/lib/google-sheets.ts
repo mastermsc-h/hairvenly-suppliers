@@ -839,7 +839,9 @@ export async function importSuggestions(tabName: string): Promise<{ rows: Sugges
       if (rawA.toLowerCase() === "subtotal" || method.toLowerCase() === "subtotal") break;
 
       // Skip empty rows, header-like rows
-      if (!colorCode || !colorCode.includes("#")) continue;
+      // Produktzeile = Farbcode mit "#" ODER voller Shopify-Titel ohne "#" (z.B. "Soft Blond
+      // Balayage | Echthaar …") — letztere wurden früher still verworfen (Menge fehlte im Warenkorb).
+      if (!colorCode || (!colorCode.includes("#") && !colorCode.includes(" | "))) continue;
       if (orderQty <= 0) continue;
 
       // Normalize: extract the part starting from # (e.g. "TRESSEN #FROSTY..." → "#FROSTY...")
