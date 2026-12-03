@@ -1,5 +1,6 @@
 // Liquiditätsvorschau — Rohdaten sammeln (server-only, service_role).
 // Aufrufer prüfen vorher requireFeature("finances") und role !== "supplier".
+import { alleSeiten } from "@/lib/supabase/alle-seiten";
 import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { readVerkaufsanalyse } from "@/lib/stock-sheets";
@@ -78,16 +79,8 @@ interface Tx {
   steuer_split?: SteuerSplit[] | null;
 }
 
-async function selectAll<T>(build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
-  const out: T[] = [];
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await build(from, from + 999);
-    if (error) throw new Error(error.message);
-    out.push(...(data ?? []));
-    if (!data || data.length < 1000) break;
-  }
-  return out;
-}
+// Seiten parallel laden (gleiches Ergebnis wie früher nacheinander, deutlich schneller)
+const selectAll = alleSeiten;
 
 function heuteBerlin(): string {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(new Date());

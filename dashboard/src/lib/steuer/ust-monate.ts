@@ -1,4 +1,5 @@
 import { createServiceClient } from "@/lib/supabase/server";
+import { alleSeiten } from "@/lib/supabase/alle-seiten";
 import type { SteuerSplit } from "@/lib/bank/kategorien";
 import type { EustMonat } from "@/lib/types";
 
@@ -99,16 +100,7 @@ export const UST_STATUS_TEXT: Record<UstStand["status"], string> = {
   laufend: "Monat läuft noch",
 };
 
-async function alle<T>(q: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
-  const out: T[] = [];
-  for (let from = 0; from < 100_000; from += 1000) {
-    const { data, error } = await q(from, from + 999);
-    if (error) throw new Error(error.message);
-    out.push(...(data ?? []));
-    if (!data || data.length < 1000) break;
-  }
-  return out;
-}
+const alle = <T,>(q: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>) => alleSeiten<T>(q, { max: 100_000 });
 
 const r0 = (n: number) => Math.round(n);
 /** USt-Monat einer EUSt-Abbuchung: gespeicherter Steuer-Zeitraum, sonst Buchungsmonat. */
@@ -116,7 +108,6 @@ export function eustZeitraum(t: { booking_date: string; steuer_split: SteuerSpli
   const z = (t.steuer_split ?? []).find((s) => s.art === "eust")?.zeitraum;
   return z && /^\d{4}-\d{2}$/.test(z) ? z : String(t.booking_date).slice(0, 7);
 }
-const monatBerlin = (iso: string) => new Date(iso).toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" }).slice(0, 7);
 
 /** Umsatzsteuer-Rechnung je Monat eines Jahres (bis zum laufenden Monat). */
 export async function ladeUstMonate(jahr: number, sb: Sb = createServiceClient()): Promise<UstMonat[]> {
@@ -125,15 +116,19 @@ export async function ladeUstMonate(jahr: number, sb: Sb = createServiceClient()
   const monate = Array.from({ length: 12 }, (_, i) => `${jahr}-${String(i + 1).padStart(2, "0")}`).filter((m) => m <= bisMonat);
   if (!monate.length) return [];
 
-  const [bestellungen, buchungen, posten, nachmeldung] = await Promise.all([
-    alle<{ created_at: string; land: string | null; umsatz_eur: number; storniert: boolean }>((from, to) =>
-      sb.from("kunden_bestellungen").select("created_at, land, umsatz_eur, storniert")
-        .gte("created_at", `${jahr - 1}-12-31T00:00:00Z`).lt("created_at", `${jahr + 1}-01-01T23:00:00Z`).order("created_at").range(from, to),
-    ),
-    // Bis Mitte Januar laden: DHL-Express-EUSt für Dezember wird erst im Januar abgebucht
+  const [shopMonate, buchungen, posten, nachmeldung] = await Promise.all([
+    // Shop-Umsätze summiert die Datenbank je Monat (deutsche Zeit) und Länderklasse (RPC ust_shop_monate)
+    sb.rpc("ust_shop_monate", { p_von: `${jahr - 1}-12-31T00:00:00Z`, p_bis: `${jahr + 1}-01-01T23:00:00Z`, p_eu: [...EU] }).then((r) => {
+      if (r.error) throw new Error(r.error.message);
+      return (r.data ?? []) as Array<{ monat: string; de: number; eu: number; dritt: number }>;
+    }),
+    // Bis Mitte Januar laden: DHL-Express-EUSt für Dezember wird erst im Januar abgebucht.
+    // Nur die Buchungen, die die Rechnung braucht: EUSt, Salon-Eingänge, Vorsteuer-Kategorien.
     alle<{ booking_date: string; amount: number; kategorie: string | null; account_iban: string | null; steuer_split: SteuerSplit[] | null }>((from, to) =>
       sb.from("bank_transactions").select("booking_date, amount, kategorie, account_iban, steuer_split")
-        .gte("booking_date", `${jahr}-01-01`).lte("booking_date", `${jahr + 1}-01-31`).order("booking_date").order("id").range(from, to),
+        .gte("booking_date", `${jahr}-01-01`).lte("booking_date", `${jahr + 1}-01-31`)
+        .or(`kategorie.eq.st_eust,kategorie.in.(${[...VST_KATEGORIEN].join(",")}),and(account_iban.eq.${SALON_KONTO},kategorie.like.ein_*)`)
+        .order("booking_date").order("id").range(from, to),
     ),
     alle<{ zeitraum: string; richtung: string; ist_betrag: number; soll_betrag: number; soll_schaetzung: boolean | null; ist_quelle: string | null; faellig_am: string | null; bezahlt_am: string | null }>((from, to) =>
       sb.from("steuer_posten").select("zeitraum, richtung, ist_betrag, soll_betrag, soll_schaetzung, ist_quelle, faellig_am, bezahlt_am").eq("art", "ust_va").eq("jahr", jahr).range(from, to),
@@ -145,15 +140,12 @@ export async function ladeUstMonate(jahr: number, sb: Sb = createServiceClient()
 
   const leer = () => ({ shopDe: 0, shopEu: 0, shopDritt: 0, salon: 0, vstBasis: 0, eustAbb: 0 });
   const acc = new Map(monate.map((m) => [m, leer()]));
-  for (const b of bestellungen) {
-    if (b.storniert) continue;
-    const a = acc.get(monatBerlin(b.created_at));
+  for (const s of shopMonate) {
+    const a = acc.get(s.monat);
     if (!a) continue;
-    const land = b.land ?? "DE";
-    const wert = Number(b.umsatz_eur) || 0;
-    if (land === "DE") a.shopDe += wert;
-    else if (EU.has(land)) a.shopEu += wert;
-    else a.shopDritt += wert;
+    a.shopDe += Number(s.de) || 0;
+    a.shopEu += Number(s.eu) || 0;
+    a.shopDritt += Number(s.dritt) || 0;
   }
   for (const t of buchungen) {
     const betrag = Number(t.amount);

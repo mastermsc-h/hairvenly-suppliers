@@ -393,3 +393,11 @@
 @keyframes hi-drehen { to { transform: rotate(360deg); } }
 .hi-du-dateien { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .hi-du-dateien > span { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); }
+/* Zugeklappt: leichte CSS-Kugel statt Canvas-Animation (läuft auf jeder Seite mit) */
+.hi-schwebe-kern { position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle at 30% 28%, rgba(255,255,255,0.35), transparent 30%), radial-gradient(circle at 70% 75%, rgba(70, 214, 255, 0.35), transparent 45%), radial-gradient(circle at 40% 60%, rgba(139, 109, 255, 0.7), transparent 60%); }
+.hi-schwebe-kern i { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: #e8be6e; box-shadow: 0 0 8px #e8be6e; animation: hi-kern-kreisen 6s linear infinite; top: 50%; left: 50%; margin: -2.5px; }
+.hi-schwebe-kern i:nth-child(2) { animation-duration: 8s; animation-direction: reverse; background: #8fd8ff; box-shadow: 0 0 8px #8fd8ff; }
+.hi-schwebe-kern i:nth-child(3) { animation-duration: 11s; background: #c9aaff; box-shadow: 0 0 8px #c9aaff; }
+@keyframes hi-kern-kreisen { from { transform: rotate(0deg) translateX(20px); } to { transform: rotate(360deg) translateX(20px); } }
+@media (prefers-reduced-motion: reduce) { .hi-schwebe-kern i { animation: none; } }

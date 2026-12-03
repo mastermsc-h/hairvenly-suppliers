@@ -3,8 +3,10 @@
 import "./hi.css";
 import { useCallback, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import HiGehirn from "./hi-gehirn";
-import HiChat, { type SeitenKontext } from "./hi-chat";
+import dynamic from "next/dynamic";
+import type { SeitenKontext } from "./hi-chat";
+// Chat (mit Neuronennetz-Animation) erst beim Öffnen laden — spart JS und Rechenzeit auf jeder Seite
+const HiChat = dynamic(() => import("./hi-chat"), { ssr: false });
 import { seitenInfo } from "./seiten-info";
 
 /**
@@ -51,7 +53,7 @@ export default function HiSchweber() {
       )}
       <button type="button" className="hi-schwebe-knopf" onClick={umschalten} aria-expanded={offen} aria-label={offen ? "Hi schließen" : "Hi zu dieser Seite fragen"} title={offen ? "Hi schließen (Esc)" : "Hi zu dieser Seite fragen"}>
         <span className="hi-schwebe-ring" aria-hidden />
-        <HiGehirn zustand="ruhig" groesse={58} />
+        <span className="hi-schwebe-kern" aria-hidden><i /><i /><i /></span>
         <span className="hi-schwebe-name" aria-hidden>Hi<span className="hi-punkt">.</span></span>
       </button>
     </div>
