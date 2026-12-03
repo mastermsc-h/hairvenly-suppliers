@@ -800,6 +800,31 @@ export async function importOrderSuggestions(supplierName: string): Promise<{
   return { suggestions: result.rows };
 }
 
+/**
+ * DoSA-Eingabe (Lager, Unterwegs, Tagesraten, Tiers) der letzten Generierung — für die
+ * Live-Vorschau im Budget-Regler. Die Verteilung selbst rechnet der Client mit
+ * allocateDoSA (src/lib/dosa/allocator.ts), ohne Apps-Script-Lauf.
+ */
+export async function getDosaInput(supplierName: string): Promise<{
+  config?: import("@/lib/dosa/allocator").DosaConfig & { budgetG?: number; exportedAt?: string };
+  candidates?: import("@/lib/dosa/allocator").DosaCandidate[];
+  error?: string;
+}> {
+  await requireAdmin();
+  const lower = supplierName.toLowerCase();
+  const tabs = lower.includes("amanda") ? ["DoSA-Input - Amanda"]
+    : (lower.includes("eyfel") || lower.includes("china") || lower.includes("ebru")) ? ["DoSA-Input - China", "DoSA-Input - China (neu)"]
+    : null;
+  if (!tabs) return { error: "Kein Vorschlag für diesen Lieferanten" };
+  const { readDosaInput } = await import("@/lib/google-sheets");
+  const res = await readDosaInput(tabs);
+  if ("error" in res) return { error: res.error };
+  return {
+    config: res.config as unknown as import("@/lib/dosa/allocator").DosaConfig & { budgetG?: number; exportedAt?: string },
+    candidates: res.candidates as unknown as import("@/lib/dosa/allocator").DosaCandidate[],
+  };
+}
+
 // ── Suggestion Meta & Budget Trigger ────────────────────────────
 
 export async function getSuggestionMeta(supplierName: string): Promise<{

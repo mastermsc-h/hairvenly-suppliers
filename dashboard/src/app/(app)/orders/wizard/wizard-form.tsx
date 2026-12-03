@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { t, type Locale } from "@/lib/i18n";
 import { createWizardOrder, exportOrderToGoogleSheet, generateAndUploadPDF, importOrderSuggestions, getSuggestionMeta, startGeneration, getGenerationStatus } from "@/lib/actions/orders";
+import { DosaLivePreview } from "./dosa-live-preview";
 import type { Supplier, CatalogMethod, ProductColor } from "@/lib/types";
 
 interface Props {
@@ -325,7 +326,15 @@ export default function WizardForm({ suppliers, catalogs, locale, stockSheetId }
         setError("Keine Bestellvorschläge gefunden");
         return;
       }
+      applySuggestionRows(result.suggestions);
+    });
+  };
 
+  // Vorschlagszeilen (aus Sheet-Import ODER Live-Vorschau) gegen den Katalog abgleichen
+  // und als Bestellpositionen setzen — eine Logik für beide Wege.
+  const applySuggestionRows = (suggestions: Array<{ method: string; length: string; colorCode: string; orderQty: number }>) => {
+    {
+      const result = { suggestions };
       // Match suggestions against catalog
       // Strategy: 1) Match method name, 2) Match length, 3) Match color within that scope
       const newItems: CartItem[] = [];
@@ -415,7 +424,7 @@ export default function WizardForm({ suppliers, catalogs, locale, stockSheetId }
 
       setItems(newItems);
       setImportStats({ total: result.suggestions.length, matched, unmatched });
-    });
+    }
   };
 
   /** Match a sheet color code against catalog colors */
@@ -748,6 +757,15 @@ export default function WizardForm({ suppliers, catalogs, locale, stockSheetId }
               </div>
             );
           })()}
+
+          {/* Live-Vorschau: Verteilung sofort neu rechnen (ohne Sheet-Lauf) */}
+          <DosaLivePreview
+            supplierName={selectedSupplier?.name ?? ""}
+            budgetKg={parseFloat(budgetKg) || 0}
+            reloadKey={suggestionMeta?.title ?? ""}
+            disabled={generating || importing}
+            onApply={(rows) => { setError(""); setImportStats(null); applySuggestionRows(rows); }}
+          />
 
           {/* Generation status */}
           {genStatus && (

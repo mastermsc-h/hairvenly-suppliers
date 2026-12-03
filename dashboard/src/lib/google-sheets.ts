@@ -461,6 +461,37 @@ export interface SuggestionMeta {
 }
 
 /**
+ * DoSA-Eingabe der letzten Generierung (Tab "DoSA-Input - <Lieferant>", geschrieben von
+ * writeDoSAInput_ im Apps Script). A1 = Konfiguration (JSON), ab Zeile 3 Spalte A = ein
+ * Kandidat als JSON. Grundlage für die Live-Vorschau des Budget-Reglers (src/lib/dosa/allocator.ts).
+ * JSON-Text statt Zahlen-Zellen → keine Rundung durch Sheets.
+ */
+export async function readDosaInput(tabNames: string[]): Promise<{ tab: string; config: Record<string, unknown>; candidates: Record<string, unknown>[] } | { error: string }> {
+  const spreadsheetId = process.env.GOOGLE_SHEET_STOCK;
+  if (!spreadsheetId) return { error: "GOOGLE_SHEET_STOCK nicht konfiguriert" };
+  const auth = getAuth();
+  const sheets = google.sheets({ version: "v4", auth });
+  let lastErr = "";
+  for (const tab of tabNames) {
+    try {
+      const { data } = await sheets.spreadsheets.values.get({ spreadsheetId, range: `'${tab}'!A1:A3000` });
+      const rows = data.values ?? [];
+      if (!rows[0]?.[0]) { lastErr = `${tab}: leer`; continue; }
+      const config = JSON.parse(String(rows[0][0]));
+      const candidates: Record<string, unknown>[] = [];
+      for (let i = 2; i < rows.length; i++) {
+        const raw = rows[i]?.[0];
+        if (raw) candidates.push(JSON.parse(String(raw)));
+      }
+      return { tab, config, candidates };
+    } catch (e) {
+      lastErr = `${tab}: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+  return { error: `DoSA-Daten nicht gefunden (${lastErr}) — einmal "Neu generieren" ausführen.` };
+}
+
+/**
  * Read the header info from a suggestion tab (date, budget, consumed)
  */
 export async function readSuggestionMeta(tabName: string): Promise<SuggestionMeta | null> {
