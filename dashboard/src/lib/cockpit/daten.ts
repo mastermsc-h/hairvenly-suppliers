@@ -981,7 +981,36 @@ export async function ladeLayout(userId: string): Promise<CockpitLayout | null> 
 
 const eur = (n: number) => new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(n);
 const kurzDatum = (iso: string) => `${Number(iso.slice(8, 10))}.${Number(iso.slice(5, 7))}.`;
-const prozent = (neu: number, alt: number) => (alt ? Math.round(((neu - alt) / alt) * 100) : 0);
+
+/**
+ * Gewinn eines Jahres wie in Einnahmen & Ausgaben (gleiche Monatsdaten, gleiche Rechnung, gewinnStand):
+ * bisher = abgeschlossene erfasste Monate, Hochrechnung = bisher ÷ n × 12. Vergangene Jahre zählen alle
+ * erfassten Monate. Keine erfassten Monate → abgeschlossen 0.
+ */
+export const ladeGewinnJahr = cache(async (jahr: number): Promise<{ jahr: number; abgeschlossen: number; bisMonat: number | null; bisher: number; hochrechnung: number | null }> => {
+  const sb = createServiceClient();
+  const [rowsRes, shopRes, salon] = await Promise.all([
+    sb.from("finanz_monatsdaten").select("*").eq("jahr", jahr).order("monat"),
+    sb.from("shopify_umsatz_monat").select("monat, netto").gte("monat", `${jahr}-01`).lte("monat", `${jahr}-12`),
+    salonUmsatzJahr(jahr),
+  ]);
+  if (rowsRes.error) throw new Error(rowsRes.error.message);
+  const rows = (rowsRes.data ?? []) as FinanzMonatsdaten[];
+  const shop = ((shopRes.data ?? []) as Array<{ monat: string; netto: number }>).map((u) => ({ monat: String(u.monat), netto: Number(u.netto) || 0 }));
+  const heute = heuteBerlin();
+  const aktMonat = Number(heute.slice(0, 4)) === jahr ? Number(heute.slice(5, 7)) : null;
+  const ym = (m: number) => `${jahr}-${String(m).padStart(2, "0")}`;
+  const monate = rows.map((row) => {
+    let inp = row.daten;
+    const u = shop.find((x) => x.monat === ym(row.monat));
+    const sa = salon.find((x) => x.monat === ym(row.monat));
+    if (!inp.shopManuell && u) inp = { ...inp, shopBrutto: u.netto };
+    if (!inp.salonManuell && sa) inp = { ...inp, salonBrutto: sa.brutto };
+    return { monat: row.monat, gewinn: compute(inp, jahr).gewinnVorSteuern };
+  });
+  const st = gewinnStand(monate, aktMonat);
+  return { jahr, abgeschlossen: st.abgeschlossen, bisMonat: st.bisMonat, bisher: r0(st.bisher), hochrechnung: st.hochrechnung === null ? null : r0(st.hochrechnung) };
+});
 
 export async function ladeSignale(opts: { finanzen: boolean; chatbot: boolean }): Promise<Signal[]> {
   const sb = createServiceClient();
@@ -991,9 +1020,11 @@ export async function ladeSignale(opts: { finanzen: boolean; chatbot: boolean })
     try { return await p; } catch (e) { console.warn("[cockpit] Lagebild:", e instanceof Error ? e.message : e); return null; }
   };
 
-  const [liq, umsatz, hy, chats, steuern, aufgaben] = await Promise.all([
+  const jahr = Number(heute.slice(0, 4));
+  const [liq, gewinn, gewinnVj, hy, chats, steuern, aufgaben] = await Promise.all([
     opts.finanzen ? sicher(ladeLiquiditaet()) : null,
-    opts.finanzen ? sicher(ladeUmsatz()) : null,
+    opts.finanzen ? sicher(ladeGewinnJahr(jahr)) : null,
+    opts.finanzen ? sicher(ladeGewinnJahr(jahr - 1)) : null,
     opts.finanzen ? sicher(ladeHy()) : null,
     opts.chatbot ? sicher(ladeChats()) : null,
     opts.finanzen
@@ -1016,15 +1047,20 @@ export async function ladeSignale(opts: { finanzen: boolean; chatbot: boolean })
     const summe = (steuern as Array<{ soll_betrag: number }>).reduce((s, p) => s + Number(p.soll_betrag), 0);
     out.push({ ampel: "alarm", titel: `${steuern.length} Steuerzahlung${steuern.length === 1 ? "" : "en"} überfällig`, detail: `${eur(summe)} laut Steuer-Ledger noch offen`, href: "/finances/prepayments" });
   }
-  if (umsatz?.tageVergleich && umsatz.tageVergleich.letztes > 0) {
-    const tv = umsatz.tageVergleich;
-    const p = prozent(tv.dieses, tv.letztes);
+  // Gewinn (statt Bestellungen zum Vorjahr, User 03.12.2026): laufendes Jahr + Vorjahr aus Einnahmen & Ausgaben
+  const MON = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+  if (gewinn && gewinn.abgeschlossen > 0) {
     out.push({
-      ampel: p <= -25 ? "alarm" : p < -8 ? "warn" : "ok",
-      titel: p < -8 ? "Bestellungen unter Vorjahr" : p > 8 ? "Bestellungen über Vorjahr" : "Bestellungen auf Vorjahresniveau",
-      detail: `${p >= 0 ? "+" : ""}${p} % Bestellwert zum Vorjahr (1.–${tv.bisTag}. des Monats)`,
+      ampel: gewinn.bisher < 0 ? "alarm" : "ok",
+      titel: `Gewinn ${gewinn.jahr}: ${eur(gewinn.bisher)}`,
+      detail: `Jan–${MON[(gewinn.bisMonat ?? 1) - 1]}${gewinn.hochrechnung !== null ? ` · aufs Jahr hochgerechnet ${eur(gewinn.hochrechnung)}` : ""}`,
       href: "/finances/overview",
     });
+  }
+  if (gewinnVj) {
+    out.push(gewinnVj.abgeschlossen > 0
+      ? { ampel: gewinnVj.bisher < 0 ? "alarm" : "ok", titel: `Gewinn ${gewinnVj.jahr}: ${eur(gewinnVj.bisher)}`, detail: gewinnVj.abgeschlossen >= 12 ? "ganzes Jahr" : `${gewinnVj.abgeschlossen} von 12 Monaten erfasst`, href: "/finances/overview" }
+      : { ampel: "warn", titel: `Gewinn ${gewinnVj.jahr}: noch nicht erfasst`, detail: "Monate in Einnahmen & Ausgaben eintragen", href: "/finances/overview" });
   }
   if (chats) {
     if (chats.wartend > 0) out.push({ ampel: chats.wartend >= 5 ? "alarm" : "warn", titel: `${chats.wartend} Chat${chats.wartend === 1 ? " wartet" : "s warten"} auf einen Menschen`, detail: "Kundinnen warten auf eine Antwort vom Team", href: "/chatbot/inbox" });
