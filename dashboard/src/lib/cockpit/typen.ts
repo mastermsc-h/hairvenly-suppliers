@@ -57,10 +57,12 @@ export interface CockpitLayout {
   zu?: Record<string, number>;
   /** Anordnung vor „Nur dieses offen“ – „Alle aufklappen“ stellt sie wieder her. */
   vorFokus?: LayoutItem[] | null;
-  /** Deckkraft der Fenster (0,3–1, Standard 0,86). */
+  /** Deckkraft der Fenster (0–1, Standard 0,86). */
   deckkraft?: number;
   /** Glas-Unschärfe hinter den Fenstern in px (0–30, Standard 14). */
   glas?: number;
+  /** Liquid-Glass-Stärke in % (0 = aus, 100 = volles Glas mit Lichtkante und Glanz). */
+  liquid?: number;
 }
 
 export type KachelStil = "standard" | "glas" | "aurora";

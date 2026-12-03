@@ -1621,3 +1621,28 @@ details.sk-jahr[open] > summary { padding-bottom: 6px; border-bottom: 1px dashed
 .ck .ck-panel[data-zu="true"] .ck-kopf { position: relative !important; opacity: 1 !important; background: transparent !important; border: 0 !important; inset: auto !important; }
 .ck .ck-panel[data-zu="true"] .ck-kopf .ck-titel { display: inline !important; color: #1f1b3a !important; font-family: inherit !important; }
 .ck-knopf-hervor { background: #1f1b3a !important; color: #fff !important; border-color: #1f1b3a !important; }
+
+/* ── Liquid Glass (Stärke --ck-lg 0–1 aus „Darstellung“) ───────────────────
+   Starke Unschärfe + mehr Sättigung dahinter, helle Lichtkante oben/links, spiegelnder Glanz,
+   weicher Schatten. Gilt für normale Fenster; Sonderfenster (Umsatz, Gewitter, Business-Fenster,
+   Stempelkarte, Mindmap, freie Figuren) behalten ihr eigenes Aussehen. */
+.ck[data-liquid="true"] .ck-panel:not([data-w="hi"]):not([data-w="umsatz"]):not([data-w="sturm"]):not([data-w="newsletter"]):not([data-w="gewerbe"]):not([data-w="team"]):not([data-w="waechter"]):not([data-frei="true"]):not([data-zu="true"]) {
+  backdrop-filter: blur(calc(6px + 22px * var(--ck-lg))) saturate(calc(100% + 90% * var(--ck-lg))) brightness(calc(1 + 0.06 * var(--ck-lg)));
+  -webkit-backdrop-filter: blur(calc(6px + 22px * var(--ck-lg))) saturate(calc(100% + 90% * var(--ck-lg))) brightness(calc(1 + 0.06 * var(--ck-lg)));
+  border: 1px solid rgba(255, 255, 255, calc(0.35 + 0.5 * var(--ck-lg)));
+  box-shadow:
+    inset 0 1.5px 0.5px rgba(255, 255, 255, calc(0.95 * var(--ck-lg))),
+    inset 0 -1px 1px rgba(255, 255, 255, calc(0.35 * var(--ck-lg))),
+    inset 1px 0 1px rgba(255, 255, 255, calc(0.45 * var(--ck-lg))),
+    inset -1px 0 1px rgba(255, 255, 255, calc(0.2 * var(--ck-lg))),
+    inset 0 0 22px rgba(255, 255, 255, calc(0.18 * var(--ck-lg))),
+    0 18px 44px -18px rgba(40, 30, 90, calc(0.15 + 0.25 * var(--ck-lg)));
+}
+/* spiegelnder Glanz: diagonaler Lichtschimmer oben links + leichte Reflexion unten rechts */
+.ck[data-liquid="true"] .ck-panel:not([data-w="hi"]):not([data-w="umsatz"]):not([data-w="sturm"]):not([data-w="newsletter"]):not([data-w="gewerbe"]):not([data-w="team"]):not([data-w="waechter"]):not([data-frei="true"]):not([data-zu="true"])::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 4;
+  background:
+    linear-gradient(140deg, rgba(255, 255, 255, calc(0.5 * var(--ck-lg))) 0%, rgba(255, 255, 255, calc(0.12 * var(--ck-lg))) 22%, rgba(255, 255, 255, 0) 42%),
+    radial-gradient(120% 60% at 100% 110%, rgba(255, 255, 255, calc(0.22 * var(--ck-lg))), transparent 60%);
+  mix-blend-mode: soft-light;
+}

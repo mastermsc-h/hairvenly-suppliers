@@ -260,6 +260,8 @@ export default function CockpitGrid({
   const vorFokusRef = useRef(vorFokus);
   const [deckkraft, setDeckkraft] = useState(gespeichert?.deckkraft ?? 0.86);
   const [glas, setGlas] = useState(gespeichert?.glas ?? 14);
+  const [liquid, setLiquid] = useState(gespeichert?.liquid ?? 0);
+  const liquidRef = useRef(liquid);
   const deckRef = useRef(deckkraft);
   const glasRef = useRef(glas);
   // aktuelle Darstellungs-Werte für das (verzögerte) Speichern
@@ -293,7 +295,7 @@ export default function CockpitGrid({
     if (timer.current) clearTimeout(timer.current);
     setStatus("speichert");
     timer.current = setTimeout(async () => {
-      const res = await speichereCockpitLayout({ items: neu, aus: neuAus, adern: adernRef.current, abstand: abstandRef.current, stil: stilRef.current, raster: 2, zu: zuRef.current, vorFokus: vorFokusRef.current, deckkraft: deckRef.current, glas: glasRef.current });
+      const res = await speichereCockpitLayout({ items: neu, aus: neuAus, adern: adernRef.current, abstand: abstandRef.current, stil: stilRef.current, raster: 2, zu: zuRef.current, vorFokus: vorFokusRef.current, deckkraft: deckRef.current, glas: glasRef.current, liquid: liquidRef.current });
       setStatus(res.ok ? "gespeichert" : "fehler");
       if (res.ok) setTimeout(() => setStatus((s) => (s === "gespeichert" ? "" : s)), 1800);
     }, 700);
@@ -409,7 +411,7 @@ export default function CockpitGrid({
   const anzahlZu = Object.keys(zu).filter((id) => !aus.includes(id)).length;
 
   const deckkraftSetzen = (v: number) => { deckRef.current = v; setDeckkraft(v); speichern(items, aus); };
-  const glasSetzen = (v: number) => { glasRef.current = v; setGlas(v); speichern(items, aus); };
+  const liquidSetzen = (v: number) => { liquidRef.current = v; setLiquid(v); speichern(items, aus); };
 
   const adernUmschalten = () => {
     adernRef.current = !adern;
@@ -441,6 +443,7 @@ export default function CockpitGrid({
     setVorFokus(null); vorFokusRef.current = null;
     setDeckkraft(0.86); deckRef.current = 0.86;
     setGlas(14); glasRef.current = 14;
+    setLiquid(0); liquidRef.current = 0;
     if (timer.current) clearTimeout(timer.current);
     const res = await cockpitLayoutZuruecksetzen();
     setStatus(res.ok ? "gespeichert" : "fehler");
@@ -476,7 +479,7 @@ export default function CockpitGrid({
   const reihenfolge = [...sichtbar].sort((a, b) => a.y - b.y || a.x - b.x);
 
   return (
-    <div className="ck" data-anpassen={anpassen} data-geste={geste} data-stil={stil} style={{ ["--ck-panel" as string]: `rgba(255, 255, 255, ${deckkraft})`, ["--ck-deck" as string]: deckkraft, ["--ck-glas" as string]: `${glas}px` }}>
+    <div className="ck" data-anpassen={anpassen} data-geste={geste} data-stil={stil} data-liquid={liquid > 0} style={{ ["--ck-panel" as string]: `rgba(255, 255, 255, ${deckkraft})`, ["--ck-deck" as string]: deckkraft, ["--ck-glas" as string]: `${glas}px`, ["--ck-lg" as string]: liquid / 100 }}>
       <div className="ck-top">
         <div>
           <div className="ck-marke-oben">Hairvenly · Überblick</div>
@@ -529,14 +532,14 @@ export default function CockpitGrid({
                     <span>Transparenz der Fenster</span>
                     <span className="ck-mono ck-dim">{Math.round((1 - deckkraft) * 100)} %</span>
                   </label>
-                  <input id="ck-deckkraft" type="range" min={0} max={70} step={5} value={Math.round((1 - deckkraft) * 100)} onChange={(e) => deckkraftSetzen(Math.round((1 - Number(e.target.value) / 100) * 100) / 100)} style={{ width: "100%" }} />
+                  <input id="ck-deckkraft" type="range" min={0} max={100} step={5} value={Math.round((1 - deckkraft) * 100)} onChange={(e) => deckkraftSetzen(Math.round((1 - Number(e.target.value) / 100) * 100) / 100)} style={{ width: "100%" }} />
                   <div className="ck-matt" style={{ fontSize: 11, display: "flex", justifyContent: "space-between" }}><span>deckend</span><span>durchsichtig</span></div>
-                  <label className="ck-menue-zeile" style={{ cursor: "default", marginTop: 8 }} htmlFor="ck-glas">
-                    <span>Glas-Effekt</span>
-                    <span className="ck-mono ck-dim">{glas === 0 ? "aus" : `${glas} px`}</span>
+                  <label className="ck-menue-zeile" style={{ cursor: "default", marginTop: 8 }} htmlFor="ck-liquid">
+                    <span>Liquid Glass</span>
+                    <span className="ck-mono ck-dim">{liquid === 0 ? "aus" : `${liquid} %`}</span>
                   </label>
-                  <input id="ck-glas" type="range" min={0} max={30} step={2} value={glas} onChange={(e) => glasSetzen(Number(e.target.value))} style={{ width: "100%" }} />
-                  <div className="ck-matt" style={{ fontSize: 11, display: "flex", justifyContent: "space-between" }}><span>klar</span><span>stark verschwommen</span></div>
+                  <input id="ck-liquid" type="range" min={0} max={100} step={5} value={liquid} onChange={(e) => liquidSetzen(Number(e.target.value))} style={{ width: "100%" }} />
+                  <div className="ck-matt" style={{ fontSize: 11, display: "flex", justifyContent: "space-between" }}><span>aus</span><span>volles Glas</span></div>
                   {anzahlZu > 0 && (
                     <>
                       <div className="ck-trenner" />
