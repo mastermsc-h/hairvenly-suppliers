@@ -1069,11 +1069,11 @@ export default function Liquiditaet({ roh, gespeichert, verbrauch, verlauf }: { 
               <Schalter label="Mehrumsatz einrechnen" checked={e.aktion.aktiv} onChange={(v) => setAktion({ aktiv: v })} />
             </div>
             <Feld label="Mehrumsatz gesamt brutto (€)" value={e.aktion.mehrumsatzBrutto} onChange={(v) => setAktion({ mehrumsatzBrutto: v ?? 0 })} />
-            <Feld label="Tage bis Geld auf dem Konto" value={e.aktion.verzugTage} onChange={(v) => setAktion({ verzugTage: v ?? 0 })} />
+            <Feld label="Werktage bis Geld auf dem Konto" value={e.aktion.verzugTage} onChange={(v) => setAktion({ verzugTage: v ?? 0 })} />
             <Feld label="Ankommender Anteil nach Gebühren (%)" value={e.aktion.auszahlungProzent} step={0.5} onChange={(v) => setAktion({ auszahlungProzent: v ?? 100 })} />
           </div>
           <p className="mt-3 text-xs text-neutral-500">
-            {e.aktion.quelle}. Verteilt nach dem Tagesverlauf des Vorjahres (Spitzen rund um Black Friday). Eingang auf dem Konto {e.aktion.verzugTage} Tage
+            {e.aktion.quelle}. Verteilt nach dem Tagesverlauf des Vorjahres (Spitzen rund um Black Friday). Eingang auf dem Konto {e.aktion.verzugTage} Werktage
             später (Stripe/PayPal-Auszahlung), abzüglich Gebühren. Die Umsatzsteuer auf den Mehrumsatz ({eur((e.aktion.mehrumsatzBrutto * 19) / 119)}) ist in der
             USt-Voranmeldung des Aktionsmonats eingerechnet.
           </p>
@@ -1584,7 +1584,7 @@ function WeitereAktionen({ liste, onChange, p }: { liste: LiqAktion[]; onChange:
                 <input type="date" value={a.bis} onChange={(ev) => ev.target.value && setA(i, { bis: ev.target.value, profil: [] })} className={inp} />
               </label>
               <Feld label="Mehrumsatz brutto (€)" value={a.mehrumsatzBrutto} step={1000} onChange={(v) => setA(i, { mehrumsatzBrutto: Math.max(0, v ?? 0) })} />
-              <Feld label="Tage bis Geld da" value={a.verzugTage} onChange={(v) => setA(i, { verzugTage: Math.max(0, Math.min(30, v ?? 0)) })} />
+              <Feld label="Werktage bis Geld da" value={a.verzugTage} onChange={(v) => setA(i, { verzugTage: Math.max(0, Math.min(30, v ?? 0)) })} />
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500">
               <span className="flex flex-wrap items-center gap-3">

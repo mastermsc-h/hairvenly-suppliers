@@ -574,6 +574,14 @@ check("Prognose: 15 kg spart Geld (Kontostand am Ende höher)", p15.tage.at(-1).
 check("Prognose: Mindestbestand = Verbrauch × (Lieferzeit + Abstand)", pVerbr.lager.glatt.mindestKg, Math.round((30 * (42 + 14) / (365 / 12)) * 100) / 100);
 check("Prognose ohne Lagerbestand: keine Projektion", L.prognose(roh(), E0).lager.glatt, null);
 
+// User 03.12.2026: Stripe zahlt werktags aus; Eingang an bereits gebuchtem Tag nicht doppelt
+check("Werktage: Fr + 3 = Mi", L.plusWerktage("2026-11-13", 3), "2026-11-18");
+check("Werktage: Sa + 3 = Mi", L.plusWerktage("2026-11-28", 3), "2026-12-02");
+const bf = { aktiv: true, label: "BF", von: "2026-11-27", bis: "2026-11-30", mehrumsatzBrutto: 40000, profil: [], verzugTage: 3, auszahlungProzent: 100, quelle: "" };
+const bfRoh = roh({ heute: "2026-12-03", saldoStand: "2026-12-03" });
+check("Aktion: Eingang am schon gebuchten Tag (heute geladen) zählt nicht doppelt", L.prognose(bfRoh, { ...E0, aktion: bf }).ereignisse.filter((x) => x.art === "aktion").length, 0);
+check("Aktion: ohne heutige Buchungen zählt der heutige Eingang noch", L.prognose(roh({ heute: "2026-12-03", saldoStand: "2026-12-02" }), { ...E0, aktion: bf }).ereignisse.filter((x) => x.art === "aktion").map((x) => x.datum), ["2026-12-03"]);
+
 // Defaults
 check("Defaults vollständig", Object.keys(L.mitDefaults({})).length, Object.keys(L.LIQ_DEFAULTS).length);
 

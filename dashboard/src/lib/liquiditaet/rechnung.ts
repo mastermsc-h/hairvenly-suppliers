@@ -42,6 +42,16 @@ export function plusTage(iso: string, n: number): string {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
+/** n Werktage (Mo–Fr) nach iso — Wochenende zählt nicht (Stripe-Auszahlungen). */
+export function plusWerktage(iso: string, n: number): string {
+  let d = iso;
+  for (let k = 0; k < Math.max(0, Math.round(n)); ) {
+    d = plusTage(d, 1);
+    const wt = new Date(`${d}T12:00:00Z`).getUTCDay();
+    if (wt !== 0 && wt !== 6) k++;
+  }
+  return d;
+}
 export function tageZwischen(a: string, b: string): number {
   return Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000);
 }
@@ -272,7 +282,7 @@ export interface LiqAktion {
   mehrumsatzBrutto: number;
   /** Verteilung auf die Tage (Anteile, Summe beliebig) — z.B. Tagesprofil des Vorjahres. */
   profil: number[];
-  /** Tage bis das Geld auf dem Konto ist (Stripe/PayPal-Auszahlung). */
+  /** Werktage (Mo–Fr) bis das Geld auf dem Konto ist (Stripe zahlt werktags aus; PayPal steckt im Guthaben). */
   verzugTage: number;
   /** Anteil, der nach Zahlungsgebühren ankommt (%). */
   auszahlungProzent: number;
@@ -1414,8 +1424,11 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
       const tag = plusTage(ak.von, i);
       const brutto = (ak.mehrumsatzBrutto * profil[i]) / summe;
       if (brutto <= 0) continue;
-      const eingang = plusTage(tag, ak.verzugTage);
-      if (eingang >= start && eingang <= ende) {
+      // Werktage (Stripe zahlt Mo–Fr aus): Verkauf Fr 13.11. → Konto Mi 18.11. bei 3. Ein Eingang an einem Tag, dessen
+      // Buchungen schon geladen sind (saldoStand), steckt bereits im Kontostand → nicht nochmal (User 03.12.2026:
+      // BF-Rest 28.11. stand doppelt drin, obwohl Stripe 18,9k heute gezahlt hatte).
+      const eingang = plusWerktage(tag, ak.verzugTage);
+      if (eingang >= start && eingang > roh.saldoStand && eingang <= ende) {
         ereignisse.push({ datum: eingang, betrag: r2((brutto * ak.auszahlungProzent) / 100), art: "aktion", label: `${ak.label} Mehrumsatz ${tag.slice(8, 10)}.${tag.slice(5, 7)}.` });
       }
       ustZusatz[monatVon(tag)] = (ustZusatz[monatVon(tag)] ?? 0) + (brutto * 19) / 119;
