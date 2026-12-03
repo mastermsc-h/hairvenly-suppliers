@@ -1516,3 +1516,87 @@ details.sk-jahr[open] > summary { padding-bottom: 6px; border-bottom: 1px dashed
 }
 .ck-panel[data-w="team"] .ck-inhalt { container-type: inline-size; }
 @media (prefers-reduced-motion: reduce) { .tk-quecksilber { animation: none; } }
+
+/* ── Finanzwächter-Mindmap ─────────────────────────────────────────────── */
+.ck-panel[data-w="waechter"] { --w: #6d4cff; background: radial-gradient(80% 70% at 50% 50%, #f6f3ff 0%, #ffffff 70%); }
+.fw { position: relative; width: 100%; height: 100%; min-height: 260px; overflow: hidden; }
+.fw-svg { position: absolute; inset: 0; pointer-events: none; }
+.fw-glied-a, .fw-glied-b, .fw-strom { fill: none; stroke-linecap: round; }
+.fw-glied-a { stroke: #b9b3cf; stroke-width: 7; stroke-dasharray: 11 7; }
+.fw-glied-b { stroke: #f4f2fa; stroke-width: 3; stroke-dasharray: 11 7; stroke-dashoffset: 9; }
+.fw-strom { stroke-width: 3; stroke-dasharray: 4 14; opacity: 0.9; filter: drop-shadow(0 0 4px currentColor); animation: fw-strom 1.4s linear infinite; }
+@keyframes fw-strom { to { stroke-dashoffset: -36; } }
+.fw-kette { transition: opacity 0.5s, transform 0.6s cubic-bezier(.3,1.4,.5,1); transform-box: fill-box; transform-origin: center; }
+.fw-kette[data-reisst="true"] { opacity: 0; transform: scale(1.08) rotate(6deg); }
+.fw-schere {
+  position: absolute; transform: translate(-50%, -50%); width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+  background: #fff; border: 1px solid #ddd6fe; color: #6d4cff; cursor: pointer; opacity: 0; transition: opacity 0.2s, transform 0.2s; z-index: 3;
+}
+.fw:hover .fw-schere { opacity: 0.9; }
+.fw-schere:hover { transform: translate(-50%, -50%) scale(1.15) rotate(-20deg); opacity: 1; background: #fef2f2; color: #dc2626; border-color: #fecaca; }
+.fw-haupt {
+  position: absolute; transform: translate(-50%, -50%); width: var(--fw-haupt, 128px); height: var(--fw-haupt, 128px); border-radius: 50%; z-index: 2;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-align: center; color: #fff;
+  background: radial-gradient(circle at 35% 30%, #8b6dff, #4b2fd1 70%); box-shadow: 0 18px 40px -16px rgba(75, 47, 209, 0.7), inset 0 2px 0 rgba(255,255,255,0.25);
+}
+.fw-haupt b { font-size: 13px; letter-spacing: 0.02em; }
+.fw-haupt small { font-size: 10.5px; opacity: 0.85; max-width: 104px; line-height: 1.25; }
+.fw-haupt-ring { position: absolute; inset: -7px; border-radius: 50%; border: 3px solid #10b981; opacity: 0.8; }
+.fw-haupt[data-stufe="gelb"] .fw-haupt-ring { border-color: #f59e0b; animation: fw-puls 2.4s ease-out infinite; }
+.fw-haupt[data-stufe="rot"] .fw-haupt-ring { border-color: #ef4444; animation: fw-puls 1.6s ease-out infinite; }
+.fw-haupt[data-stufe="rot"] { animation: fw-wackeln 4s ease-in-out infinite; }
+@keyframes fw-puls { 0% { transform: scale(1); opacity: 0.9; } 100% { transform: scale(1.25); opacity: 0; } }
+@keyframes fw-wackeln { 0%, 90%, 100% { transform: translate(-50%, -50%) rotate(0); } 93% { transform: translate(-50%, -50%) rotate(-3deg); } 96% { transform: translate(-50%, -50%) rotate(3deg); } }
+.fw-knoten {
+  position: absolute; transform: translate(-50%, -50%); z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 3px;
+  width: 120px; border: 0; background: none; cursor: pointer; padding: 0; transition: transform 0.25s;
+}
+.fw-knoten:hover { transform: translate(-50%, -50%) scale(1.06); }
+.fw-knoten-kreis {
+  position: relative; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; color: #fff;
+  background: var(--fw-farbe); box-shadow: 0 0 0 4px #fff, 0 0 0 6px color-mix(in srgb, var(--fw-farbe) 35%, transparent), 0 12px 22px -10px var(--fw-farbe);
+}
+.fw-knoten[data-stufe="rot"] .fw-knoten-kreis { animation: fw-knoten-puls 1.8s ease-in-out infinite; }
+@keyframes fw-knoten-puls { 50% { box-shadow: 0 0 0 4px #fff, 0 0 0 10px color-mix(in srgb, var(--fw-farbe) 25%, transparent), 0 12px 22px -10px var(--fw-farbe); } }
+.fw-knoten-kreis em { position: absolute; top: -4px; right: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; background: #111827; color: #fff; font-size: 11px; font-style: normal; font-weight: 800; display: grid; place-items: center; box-shadow: 0 0 0 2px #fff; }
+.fw-knoten-name { font-size: 12px; font-weight: 750; color: var(--ck-text); line-height: 1.15; text-align: center; }
+.fw-knoten-kurz { font-size: 10.5px; color: var(--ck-dim); line-height: 1.2; text-align: center; }
+.fw-knoten[data-offen="true"] .fw-knoten-kreis { outline: 3px solid #6d4cff; outline-offset: 6px; }
+.fw-knoten[data-reisst="true"] { animation: fw-weg 0.65s ease-in forwards; }
+@keyframes fw-weg { 30% { transform: translate(-50%, -50%) rotate(-12deg) scale(1.05); } 100% { transform: translate(-50%, 40%) rotate(18deg) scale(0.6); opacity: 0; } }
+.fw-knoten[data-neu="true"] { animation: fw-rein 0.8s cubic-bezier(.3,1.5,.5,1) both; }
+@keyframes fw-rein { from { transform: translate(-50%, -50%) scale(0.2); opacity: 0; } }
+.fw-plus-ecke { position: absolute; right: 10px; bottom: 10px; z-index: 4; }
+.fw-plus { display: inline-flex; align-items: center; gap: 4px; border: 1.5px dashed #c4b5fd; background: #fff; color: #6d4cff; font-size: 12px; font-weight: 700; border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+.fw-plus:hover { background: #f5f3ff; }
+.fw-menue { position: absolute; right: 0; bottom: calc(100% + 6px); width: 250px; background: #fff; border-radius: 14px; box-shadow: 0 18px 40px -14px rgba(40, 20, 90, 0.45); border: 1px solid #ede9fe; padding: 6px; }
+.fw-menue button { display: flex; gap: 9px; align-items: flex-start; width: 100%; text-align: left; border: 0; background: none; padding: 7px 8px; border-radius: 9px; cursor: pointer; }
+.fw-menue button:hover { background: #f5f3ff; }
+.fw-menue i { width: 9px; height: 9px; border-radius: 50%; margin-top: 4px; flex: none; }
+.fw-menue b { display: block; font-size: 12.5px; color: var(--ck-text); }
+.fw-menue small { display: block; font-size: 11px; color: var(--ck-matt); }
+.fw-details {
+  position: absolute; top: 8px; right: 8px; bottom: 8px; width: min(380px, 62%); z-index: 5; background: #fff; border-radius: 16px;
+  box-shadow: 0 24px 50px -18px rgba(40, 20, 90, 0.5); border: 1px solid #ede9fe; display: flex; flex-direction: column; animation: fw-panel 0.3s ease-out both;
+}
+@keyframes fw-panel { from { transform: translateX(20px); opacity: 0; } }
+.fw-details-kopf { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border-bottom: 1px solid #f1eefc; font-size: 13px; }
+.fw-details-kopf button { border: 0; background: #f5f3ff; border-radius: 8px; width: 26px; height: 26px; display: grid; place-items: center; cursor: pointer; color: #6d4cff; }
+.fw-details-inhalt { padding: 10px 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.fw-punkte { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.fw-punkte li { border-left: 3px solid #f59e0b; padding: 4px 8px; background: #fffbeb; border-radius: 0 8px 8px 0; font-size: 12px; }
+.fw-punkte li[data-stufe="rot"] { border-color: #ef4444; background: #fef2f2; }
+.fw-punkte b { display: block; font-size: 12.5px; }
+.fw-punkte span { color: var(--ck-dim); }
+.fw-ruhig { font-size: 12.5px; color: var(--ck-dim); margin: 0; }
+.fw-link { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 650; color: #6d4cff; text-decoration: none; }
+@media (prefers-reduced-motion: reduce) { .fw-strom, .fw-haupt, .fw-haupt-ring, .fw-knoten-kreis { animation: none !important; } }
+.fw[data-klein="true"] .fw-knoten { width: 92px; }
+.fw[data-klein="true"] .fw-knoten-kreis { width: 44px; height: 44px; }
+.fw[data-klein="true"] .fw-knoten-kurz { display: none; }
+.fw[data-klein="true"] .fw-haupt small { display: none; }
+.fw[data-klein="true"] .fw-haupt b { font-size: 11px; }
+.fw-plus-leise { border-style: solid; border-color: #e5e7eb; color: var(--ck-dim); margin-right: 6px; }
+.fw-knoten, .fw-haupt { touch-action: none; user-select: none; }
+.fw-knoten:active, .fw-haupt:active { cursor: grabbing; }
+.fw-haupt { cursor: grab; }

@@ -294,3 +294,19 @@ export async function verspaetungZuruecknehmen(): Promise<Ergebnis> {
   if (!error) revalidatePath("/start");
   return error ? { ok: false, error: error.message } : { ok: true };
 }
+
+// ── Finanzwächter-Mindmap: angekettete Wächter speichern ────────────────────
+export async function waechterSpeichern(aktiv: string[], positionen?: Record<string, { x: number; y: number }>): Promise<Ergebnis> {
+  const profile = await team();
+  if (!profile) return { ok: false, error: "Kein Zugriff" };
+  const { WAECHTER_KATALOG } = await import("@/lib/waechter");
+  const gueltig = new Set<string>(WAECHTER_KATALOG.map((w) => w.id));
+  const sauber = [...new Set(aktiv)].filter((x) => gueltig.has(x));
+  // Positionen: nur bekannte Bubbles (+ "haupt"), Werte auf 0–1 begrenzt
+  const pos: Record<string, { x: number; y: number }> = {};
+  for (const [k, v] of Object.entries(positionen ?? {})) {
+    if ((k === "haupt" || gueltig.has(k)) && Number.isFinite(v?.x) && Number.isFinite(v?.y)) pos[k] = { x: Math.min(1, Math.max(0, v.x)), y: Math.min(1, Math.max(0, v.y)) };
+  }
+  const { error } = await createServiceClient().from("cockpit_waechter").upsert({ user_id: profile.id, aktiv: sauber, ...(positionen ? { positionen: pos } : {}), geaendert_am: new Date().toISOString() }, { onConflict: "user_id" });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}

@@ -463,6 +463,7 @@ export const WIDGETS = [
   { id: "kanaele", name: "Marketing-Kanäle", info: "Wo wir posten wie geplant – und wo der Kanal eingeschlafen ist", feature: null },
   { id: "steuerkasse", name: "Steuerkasse", info: "Was ans Finanzamt geht – wann, wie viel, was danach bleibt", feature: "finances" },
   { id: "marketing", name: "Marketing (HALO)", info: "Dringende Aufgaben des Marketing-Teams", feature: "finances" },
+  { id: "waechter", name: "Finanzwächter", info: "Alle Wächter als Mindmap: Umsatzsteuer, Lieferantenzahlungen, Kontoumsätze, Liquidität, Steuerfristen – an- und abhängbar", feature: "finances" },
   { id: "zahlwarn", name: "Zahlungs-Warnungen", info: "Verdächtige Überweisungen an Lieferanten (falsche Rechnungsnummer, doppelt, überzahlt)", feature: "finances" },
   { id: "ustwarn", name: "USt-Wächter", info: "Fehler in den Umsatzsteuer-Voranmeldungen: nicht gemeldete Umsätze, nicht abgezogene EUSt, nächste Meldung", feature: "finances" },
 ] as const;
@@ -509,6 +510,7 @@ const STANDARD_LAYOUT_GROB: LayoutItem[] = [
   { i: "kanaele", x: 0, y: 135, w: 12, h: 15 },
   { i: "gewerbe", x: 0, y: 150, w: 8, h: 12 },
   { i: "team", x: 0, y: 162, w: 12, h: 11 },
+  { i: "waechter", x: 0, y: 0, w: 12, h: 10 },
 ];
 
 /** Standard-Anordnung im feinen Raster (10-px-Zeilen). Überlappt noch – wird beim Aufbau einmal verdichtet. */
@@ -522,4 +524,5 @@ export const MIN_GROESSE: Record<string, { w: number; h: number }> = {
   steuerkasse: { w: 5, h: 30 },
   gewerbe: { w: 5, h: 28 },
   team: { w: 6, h: 30 },
+  waechter: { w: 6, h: 28 },
 };

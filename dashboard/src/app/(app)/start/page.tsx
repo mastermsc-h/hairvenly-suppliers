@@ -13,6 +13,8 @@ import SteuerKasseWidget from "./widget-steuerkasse";
 import KanaeleWidget from "./widget-kanaele";
 import GewerbeWidget from "./widget-gewerbe";
 import TeamWidget from "./widget-team";
+import WaechterWidget from "./widget-waechter";
+import { WAECHTER_KATALOG, ladeWaechter, ladeWaechterAuswahl } from "@/lib/waechter";
 import { ladeKanalStaende } from "@/lib/marketing-kanaele";
 import RoutinenWidget from "./widget-routinen";
 import { HaileyWidget, PflanzeWidget, PolaroidWidget, WetterWidget } from "./widgets-deko";
@@ -101,6 +103,7 @@ export default async function StartPage() {
     inhalte.besucher = warte(<Mit lade={ladeBesucher}>{(d) => <BesucherWidget d={d} />}</Mit>);
     inhalte.pflichten = warte(<Mit lade={() => ladePflichten(30)}>{(d) => <PflichtenWidget d={d} />}</Mit>);
     inhalte.liquiditaet = warte(<Mit lade={ladeLiquiditaet}>{(d) => <LiquiditaetWidget d={d} />}</Mit>);
+    inhalte.waechter = warte(<Mit lade={async () => { const [staende, aktiv] = await Promise.all([ladeWaechter(), ladeWaechterAuswahl(profile.id)]); return { staende, aktiv }; }}>{(d) => <WaechterWidget staende={d.staende} aktivStart={d.aktiv.aktiv} positionenStart={d.aktiv.positionen} katalog={WAECHTER_KATALOG} />}</Mit>);
     inhalte.ustwarn = warte(<Mit lade={() => ladeUstWarnungen(createServiceClient())}>{(d) => <UstWarnKachel stand={d} />}</Mit>);
     inhalte.zahlwarn = warte(<Mit lade={() => ladeZahlungsWarnungen(createServiceClient())}>{(d) => <ZahlungsWarnKachel warnungen={d.offen} />}</Mit>);
     inhalte.gewerbe = warte(<Mit lade={ladeGewerbe}>{(d) => <GewerbeWidget d={d} />}</Mit>);
