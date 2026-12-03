@@ -463,6 +463,7 @@ export const WIDGETS = [
   { id: "steuerkasse", name: "Steuerkasse", info: "Was ans Finanzamt geht – wann, wie viel, was danach bleibt", feature: "finances" },
   { id: "marketing", name: "Marketing (HALO)", info: "Dringende Aufgaben des Marketing-Teams", feature: "finances" },
   { id: "zahlwarn", name: "Zahlungs-Warnungen", info: "Verdächtige Überweisungen an Lieferanten (falsche Rechnungsnummer, doppelt, überzahlt)", feature: "finances" },
+  { id: "ustwarn", name: "USt-Wächter", info: "Fehler in den Umsatzsteuer-Voranmeldungen: nicht gemeldete Umsätze, nicht abgezogene EUSt, nächste Meldung", feature: "finances" },
 ] as const;
 
 export type WidgetId = (typeof WIDGETS)[number]["id"];
@@ -473,6 +474,7 @@ export const RASTER_FAKTOR = 4;
 /** Standard-Anordnung im 12er-Raster, notiert in alten 40-px-Zeilen (wird unten umgerechnet). */
 const STANDARD_LAYOUT_GROB: LayoutItem[] = [
   { i: "zahlwarn", x: 0, y: 0, w: 4, h: 6 },
+  { i: "ustwarn", x: 4, y: 0, w: 8, h: 6 },
   { i: "sturm", x: 0, y: 3, w: 12, h: 11 },
   { i: "lage", x: 0, y: 0, w: 12, h: 3 },
   { i: "umsatz", x: 0, y: 3, w: 5, h: 8 },

@@ -28,6 +28,8 @@ import MarketingWidget from "../marketing/marketing-widget";
 import { AktionenWidget, AufgabenWidget, IdeenWidget, MeilensteineWidget, NotizenWidget, PfeilerWidget, PhilosophieWidget } from "./widgets-eintraege";
 import { ZahlungsWarnKachel } from "../zahlungs-warn-widget";
 import { ladeZahlungsWarnungen } from "@/lib/bank/zahlungs-pruefung";
+import { ladeUstWarnungen } from "@/lib/steuer/ust-pruefung";
+import { UstWarnKachel } from "../ust-warn-widget";
 import { createServiceClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -99,6 +101,7 @@ export default async function StartPage() {
     inhalte.besucher = warte(<Mit lade={ladeBesucher}>{(d) => <BesucherWidget d={d} />}</Mit>);
     inhalte.pflichten = warte(<Mit lade={() => ladePflichten(30)}>{(d) => <PflichtenWidget d={d} />}</Mit>);
     inhalte.liquiditaet = warte(<Mit lade={ladeLiquiditaet}>{(d) => <LiquiditaetWidget d={d} />}</Mit>);
+    inhalte.ustwarn = warte(<Mit lade={() => ladeUstWarnungen(createServiceClient())}>{(d) => <UstWarnKachel stand={d} />}</Mit>);
     inhalte.zahlwarn = warte(<Mit lade={() => ladeZahlungsWarnungen(createServiceClient())}>{(d) => <ZahlungsWarnKachel warnungen={d.offen} />}</Mit>);
     inhalte.gewerbe = warte(<Mit lade={ladeGewerbe}>{(d) => <GewerbeWidget d={d} />}</Mit>);
     inhalte.steuerkasse = warte(<Mit lade={() => ladeSteuerKasse()}>{(d) => <SteuerKasseWidget d={d} />}</Mit>);

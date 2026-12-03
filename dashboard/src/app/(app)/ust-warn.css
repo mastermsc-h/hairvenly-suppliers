@@ -1,0 +1,38 @@
+/* ── USt-Wächter: violett-roter Laufrand, Geld-Waage, Karten mit Farbstreifen ── */
+.ust-rand {
+  background: conic-gradient(from var(--zw-winkel), #7c3aed, #ef4444, #f97316, #ef4444, #7c3aed);
+  animation: zw-rand 4s linear infinite;
+}
+.ust-flaeche {
+  background:
+    radial-gradient(120% 140% at 0% 0%, rgba(167, 139, 250, 0.22), transparent 55%),
+    radial-gradient(120% 140% at 100% 100%, rgba(248, 113, 113, 0.18), transparent 55%),
+    #fff;
+}
+.ust-affe-buehne {
+  display: grid; place-items: center; flex: none;
+  width: 88px; height: 88px; border-radius: 999px;
+  background: radial-gradient(circle at 50% 40%, #fff 0%, #ede9fe 60%, #ddd6fe 100%);
+  box-shadow: inset 0 -4px 10px rgba(124, 58, 237, 0.15);
+}
+.ust-balken { transition: width 1.1s cubic-bezier(.2, .8, .2, 1); }
+.ust-balken-rot { background: repeating-linear-gradient(135deg, #ef4444 0 10px, #dc2626 10px 20px); background-size: 28px 28px; animation: ust-streifen 1.2s linear infinite; }
+.ust-balken-gruen { background: repeating-linear-gradient(135deg, #10b981 0 10px, #059669 10px 20px); background-size: 28px 28px; animation: ust-streifen 1.2s linear infinite reverse; }
+@keyframes ust-streifen { to { background-position: 28px 0; } }
+.ust-karte {
+  position: relative; border-radius: 12px; background: #fff; padding: 10px 12px 10px 16px;
+  border: 1px solid rgba(0, 0, 0, 0.07); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  transition: box-shadow .2s, transform .2s;
+}
+.ust-karte:hover { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08); transform: translateY(-1px); }
+.ust-karte::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 4px; border-radius: 0 4px 4px 0; background: var(--ust-farbe); }
+.ust-karte-auf { grid-column: 1 / -1; }
+.ust-karte-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 10px; color: var(--ust-farbe); background: var(--ust-hell); }
+.ust-karte-label { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ust-farbe); }
+.ust-k-rot { --ust-farbe: #dc2626; --ust-hell: #fee2e2; }
+.ust-k-gruen { --ust-farbe: #059669; --ust-hell: #d1fae5; }
+.ust-k-gelb { --ust-farbe: #d97706; --ust-hell: #fef3c7; }
+@media (prefers-reduced-motion: reduce) {
+  .ust-rand, .ust-balken-rot, .ust-balken-gruen { animation: none; }
+  .ust-balken { transition: none; }
+}

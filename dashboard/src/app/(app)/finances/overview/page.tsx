@@ -4,6 +4,7 @@ import { fetchEustJahr, fetchUstJahr, fetchFinanzJahr, fetchSalonUmsatzJahr, fet
 import { fetchSteuerPosten } from "@/lib/actions/steuer";
 import FinanceOverview from "./finance-overview";
 import ZahlungsWarnungen from "../../zahlungs-warnungen";
+import UstWarnungen from "../../ust-warnungen";
 
 export default async function FinanceOverviewPage() {
   const profile = await requireFeature("finances");
@@ -32,6 +33,7 @@ export default async function FinanceOverviewPage() {
   return (
     <>
     {profile.is_admin && <ZahlungsWarnungen kompakt className="max-w-5xl mx-auto px-4 md:px-8 pt-4 md:pt-8 -mb-2 md:-mb-4" />}
+    {profile.is_admin && <UstWarnungen kompakt className="max-w-5xl mx-auto px-4 md:px-8 pt-4 md:pt-6 -mb-2 md:-mb-4" />}
     <FinanceOverview
       locale={locale}
       initialJahr={jahr}

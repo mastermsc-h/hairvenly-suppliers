@@ -2,6 +2,7 @@ import { requireFeature } from "@/lib/auth";
 import { type Locale } from "@/lib/i18n";
 import { fetchSteuerPosten, fetchSteuerJahre } from "@/lib/actions/steuer";
 import SteuerLedger from "./steuer-ledger";
+import UstWarnungen from "../../ust-warnungen";
 import UstMonate from "../ust-monate";
 import { ladeUstEinheitlich } from "@/lib/steuer/ust-einheitlich";
 
@@ -27,6 +28,7 @@ export default async function PrepaymentsPage({
 
   return (
     <>
+      {profile.is_admin && <UstWarnungen className="max-w-5xl mx-auto px-4 md:px-8 pt-4 md:pt-8 -mb-2 md:-mb-4" />}
       <SteuerLedger
         locale={locale}
         jahr={jahr}

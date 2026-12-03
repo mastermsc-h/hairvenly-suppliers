@@ -1,3 +1,4 @@
+import UstWarnungen from "../../ust-warnungen";
 import { redirect } from "next/navigation";
 import { requireFeature } from "@/lib/auth";
 import { einfuhrBuchungsSchluessel, ladeEinstellungen, ladeKontoVerlauf, ladeRohdaten } from "@/lib/liquiditaet/daten";
@@ -58,6 +59,7 @@ export default async function LiquiditaetPage() {
   const verlauf = await ladeKontoVerlauf(sb, roh, einstellungen, einfuhrVermutet);
   return (
     <>
+      {profile.is_admin && <UstWarnungen kompakt className="max-w-6xl mx-auto px-4 md:px-8 pt-4 md:pt-6 -mb-2" />}
       <Liquiditaet roh={roh} gespeichert={einstellungen} verbrauch={verbrauch} verlauf={verlauf} />
       <div className="px-4 md:px-8 pb-8 max-w-6xl mx-auto">
         <UstMonate jahr={jahr} monate={ustMonate} />

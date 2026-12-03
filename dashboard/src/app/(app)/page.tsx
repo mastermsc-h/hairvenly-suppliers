@@ -23,6 +23,7 @@ import SupplierProfile from "./supplier-profile";
 import StatusDropdown from "./orders/[id]/status-dropdown";
 import OpenAmount from "./open-amount";
 import ZahlungsWarnungen from "./zahlungs-warnungen";
+import UstWarnungen from "./ust-warnungen";
 import { sumOpen } from "@/lib/order-debt";
 import { ladeRatenTermine } from "@/lib/liquiditaet/daten";
 import { VolumeChart, DebtChart } from "./charts";
@@ -178,6 +179,8 @@ export default async function DashboardPage() {
 
       {/* Verdächtige Lieferantenzahlungen — klein, ausklappbar */}
       {!isSupplierRole && profile.is_admin && hasFeature(profile, "finances") && <ZahlungsWarnungen kompakt />}
+      {/* Fehler in den USt-Voranmeldungen (Salon nicht gemeldet, EUSt nicht abgezogen …) */}
+      {!isSupplierRole && profile.is_admin && hasFeature(profile, "finances") && <UstWarnungen kompakt />}
 
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Stat
