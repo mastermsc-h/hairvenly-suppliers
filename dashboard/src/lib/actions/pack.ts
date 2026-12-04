@@ -256,6 +256,7 @@ export async function getOrCreatePackSession(orderName: string): Promise<{
     .insert({
       order_name: cleanName,
       shopify_order_id: Number.isFinite(numericId) ? numericId : null,
+      customer_name: order.customerName ?? null,
       // 'open' — wird erst beim ersten Scan/Confirm auf in_progress gesetzt.
       status: "open",
       started_at: null,

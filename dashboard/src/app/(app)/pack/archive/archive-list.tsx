@@ -56,7 +56,10 @@ export default function ArchiveList({
     const q = query.trim().toLowerCase();
     if (!q) return sessions;
     return sessions.filter((s) =>
-      [s.orderName, s.packedByName ?? "", s.notes ?? ""].join(" ").toLowerCase().includes(q),
+      [s.orderName, s.customerName ?? "", s.packedByName ?? "", s.notes ?? ""]
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
     );
   }, [sessions, query]);
 
@@ -134,7 +137,7 @@ export default function ArchiveList({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Bestellung, Bearbeiter, Notiz…"
+            placeholder="Bestellung, Kunde, Bearbeiter, Notiz…"
             className="w-full pl-9 pr-3 py-2 rounded-lg border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-900"
           />
         </div>
@@ -157,6 +160,7 @@ export default function ArchiveList({
               <thead>
                 <tr className="bg-neutral-50 text-neutral-600 text-xs uppercase tracking-wide">
                   <th className="text-left px-4 py-3 font-medium">{t(locale, "shipping.col_order")}</th>
+                  <th className="text-left px-4 py-3 font-medium">{t(locale, "shipping.col_customer")}</th>
                   <th className="text-left px-4 py-3 font-medium">{t(locale, "shipping.archive_finished_at")}</th>
                   <th className="text-left px-4 py-3 font-medium">{t(locale, "shipping.packed_by")}</th>
                   <th className="text-left px-4 py-3 font-medium">{t(locale, "shipping.col_items")}</th>
@@ -188,6 +192,13 @@ export default function ArchiveList({
                           </a>
                         )}
                       </div>
+                    </td>
+                    <td className="px-4 py-3 text-neutral-700">
+                      {s.customerName ? (
+                        <span className="font-medium text-neutral-900">{s.customerName}</span>
+                      ) : (
+                        <span className="text-neutral-400">—</span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-neutral-700">
                       {s.finishedAt ? (

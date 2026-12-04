@@ -11,6 +11,7 @@ export interface ArchivedSession {
   orderName: string;
   orderNumberClean: string;
   shopifyOrderId: number | null;
+  customerName: string | null;
   status: string;
   finishedAt: string | null;
   fulfilledAt: string | null;
@@ -69,7 +70,7 @@ export default async function ArchivePage({
     const { data: batch } = await supabase
       .from("pack_sessions")
       .select(
-        "id, order_name, shopify_order_id, status, started_at, finished_at, fulfilled_at, expected_items, notes, profiles:packed_by(display_name, username)",
+        "id, order_name, shopify_order_id, customer_name, status, started_at, finished_at, fulfilled_at, expected_items, notes, profiles:packed_by(display_name, username)",
       )
       .in("status", ["verified", "shipped"])
       .gte("finished_at", fromIso)
@@ -138,6 +139,7 @@ export default async function ArchivePage({
       orderName,
       orderNumberClean: orderName.replace(/^#/, ""),
       shopifyOrderId: (r.shopify_order_id as number | null) ?? null,
+      customerName: (r.customer_name as string | null) ?? null,
       status: r.status as string,
       startedAt: (r.started_at as string | null) ?? null,
       finishedAt: (r.finished_at as string | null) ?? null,

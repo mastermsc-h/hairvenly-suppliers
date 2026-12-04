@@ -1338,6 +1338,11 @@ interface PackOrderNode {
     city: string | null;
     country: string | null;
   } | null;
+  billingAddress?: {
+    name: string | null;
+    firstName: string | null;
+    lastName: string | null;
+  } | null;
   lineItems: {
     edges: {
       node: {
@@ -1383,6 +1388,7 @@ const PACK_ORDER_FIELDS_SLIM = `
   email
   tags
   shippingAddress { name firstName lastName address1 address2 zip city country }
+  billingAddress { name firstName lastName }
   lineItems(first: 50) {
     edges { node {
       title
@@ -1412,6 +1418,7 @@ const PACK_ORDER_FIELDS = `
   displayFulfillmentStatus
   email
   shippingAddress { name firstName lastName address1 address2 zip city country }
+  billingAddress { name firstName lastName }
   lineItems(first: 50) {
     edges { node {
       title
@@ -1472,11 +1479,16 @@ function mapPackOrder(node: PackOrderNode, opts: { onlyUnfulfilled?: boolean } =
       };
     });
 
-  // Customer-Name aus shippingAddress (read_customers scope nicht verfügbar)
+  // Customer-Name aus shippingAddress (read_customers scope nicht verfügbar);
+  // Fallback auf billingAddress, falls keine Lieferadresse vorhanden ist
+  // (z.B. Abholung / rein digitale Bestellung).
   const sa = node.shippingAddress;
+  const ba = node.billingAddress;
   const customerName =
-    sa?.name ??
-    [sa?.firstName, sa?.lastName].filter(Boolean).join(" ").trim() ??
+    sa?.name ||
+    [sa?.firstName, sa?.lastName].filter(Boolean).join(" ").trim() ||
+    ba?.name ||
+    [ba?.firstName, ba?.lastName].filter(Boolean).join(" ").trim() ||
     null;
 
   return {
