@@ -1735,3 +1735,18 @@ details.sk-jahr[open] > summary { padding-bottom: 6px; border-bottom: 1px dashed
 .fw .fw-zeile[data-stufe="rot"] i { background: #fff; box-shadow: 0 0 0 2px rgba(127, 29, 29, 0.35); }
 .fw .fw-zeile[data-stufe="gruen"] i { background: #bbf7d0; }
 .fw .fw-zeile[data-stufe="gelb"] i { background: #fde68a; }
+
+/* Fenster ohne Rahmen (Schalter in der Kopfzeile): Box komplett durchsichtig, nur der Inhalt bleibt;
+   Kopfzeile schwebt oben und erscheint beim Drüberfahren. */
+.ck .ck-panel[data-ohne-rahmen="true"]:not([data-zu="true"]) {
+  background: transparent !important; border-color: transparent !important; box-shadow: none !important;
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important; overflow: visible;
+}
+.ck .ck-panel[data-ohne-rahmen="true"]:not([data-zu="true"])::before,
+.ck .ck-panel[data-ohne-rahmen="true"]:not([data-zu="true"])::after { display: none !important; }
+.ck .ck-panel[data-ohne-rahmen="true"]:not([data-zu="true"]) .ck-kopf {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 6; opacity: 0; transition: opacity 0.2s;
+  background: rgba(255, 255, 255, 0.85); border-radius: 14px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+.ck .ck-panel[data-ohne-rahmen="true"]:not([data-zu="true"]):hover .ck-kopf,
+.ck[data-anpassen="true"] .ck-panel[data-ohne-rahmen="true"] .ck-kopf { opacity: 1; }

@@ -63,6 +63,8 @@ export interface CockpitLayout {
   glas?: number;
   /** Liquid-Glass-Stärke in % (0 = aus, 100 = volles Glas mit Lichtkante und Glanz). */
   liquid?: number;
+  /** Fenster ohne sichtbare Box (nur Inhalt, Kopfzeile beim Drüberfahren). */
+  ohneRahmen?: string[];
 }
 
 export type KachelStil = "standard" | "glas" | "aurora";

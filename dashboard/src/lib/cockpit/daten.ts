@@ -978,6 +978,7 @@ export async function ladeLayout(userId: string): Promise<CockpitLayout | null> 
     deckkraft: typeof l.deckkraft === "number" ? l.deckkraft : undefined,
     glas: typeof l.glas === "number" ? l.glas : undefined,
     liquid: typeof l.liquid === "number" ? l.liquid : undefined,
+    ohneRahmen: Array.isArray(l.ohneRahmen) ? l.ohneRahmen : [],
   };
 }
 

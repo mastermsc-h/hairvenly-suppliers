@@ -9,7 +9,7 @@ import {
   Activity, BadgePercent, CheckSquare, Compass, Eye, EyeOff, Flag, Gauge, Globe2, Camera, Newspaper, Repeat, Smile, Sprout, Images, CloudSun, CloudLightning, Inbox, Target, Megaphone, PackageX, HeartPulse, Lightbulb, MessageSquare,
   MousePointerClick, Landmark, Clapperboard, Briefcase, Stamp, ShieldCheck, RotateCcw, Settings2, SlidersHorizontal, Zap, ShoppingBag, StickyNote, TrendingUp, Wallet, Waves, Check, GripVertical, BrainCircuit, ShieldAlert, FileWarning } from "lucide-react";
 import { cockpitLayoutZuruecksetzen, speichereCockpitLayout } from "@/lib/actions/cockpit";
-import { ChevronDown, ChevronUp, Focus, Plus, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Focus, Plus, SquareDashed, Square, X } from "lucide-react";
 import { KACHEL_STILE, MIN_GROESSE, RASTER_FAKTOR, STANDARD_LAYOUT, WIDGETS, type CockpitLayout, type KachelStil, type LayoutItem } from "@/lib/cockpit/typen";
 import Adern from "./adern";
 import "./cockpit.css";
@@ -262,6 +262,8 @@ export default function CockpitGrid({
   const [glas, setGlas] = useState(gespeichert?.glas ?? 14);
   const [liquid, setLiquid] = useState(gespeichert?.liquid ?? 0);
   const liquidRef = useRef(liquid);
+  const [ohneRahmen, setOhneRahmen] = useState<string[]>(gespeichert?.ohneRahmen ?? []);
+  const ohneRahmenRef = useRef(ohneRahmen);
   const deckRef = useRef(deckkraft);
   const glasRef = useRef(glas);
   // aktuelle Darstellungs-Werte für das (verzögerte) Speichern
@@ -295,7 +297,7 @@ export default function CockpitGrid({
     if (timer.current) clearTimeout(timer.current);
     setStatus("speichert");
     timer.current = setTimeout(async () => {
-      const res = await speichereCockpitLayout({ items: neu, aus: neuAus, adern: adernRef.current, abstand: abstandRef.current, stil: stilRef.current, raster: 2, zu: zuRef.current, vorFokus: vorFokusRef.current, deckkraft: deckRef.current, glas: glasRef.current, liquid: liquidRef.current });
+      const res = await speichereCockpitLayout({ items: neu, aus: neuAus, adern: adernRef.current, abstand: abstandRef.current, stil: stilRef.current, raster: 2, zu: zuRef.current, vorFokus: vorFokusRef.current, deckkraft: deckRef.current, glas: glasRef.current, liquid: liquidRef.current, ohneRahmen: ohneRahmenRef.current });
       setStatus(res.ok ? "gespeichert" : "fehler");
       if (res.ok) setTimeout(() => setStatus((s) => (s === "gespeichert" ? "" : s)), 1800);
     }, 700);
@@ -411,6 +413,12 @@ export default function CockpitGrid({
   const anzahlZu = Object.keys(zu).filter((id) => !aus.includes(id)).length;
 
   const deckkraftSetzen = (v: number) => { deckRef.current = v; setDeckkraft(v); speichern(items, aus); };
+  const rahmenUmschalten = (id: string) => {
+    const n = ohneRahmen.includes(id) ? ohneRahmen.filter((x) => x !== id) : [...ohneRahmen, id];
+    ohneRahmenRef.current = n;
+    setOhneRahmen(n);
+    speichern(items, aus);
+  };
   const liquidSetzen = (v: number) => { liquidRef.current = v; setLiquid(v); speichern(items, aus); };
 
   const adernUmschalten = () => {
@@ -444,6 +452,7 @@ export default function CockpitGrid({
     setDeckkraft(0.86); deckRef.current = 0.86;
     setGlas(14); glasRef.current = 14;
     setLiquid(0); liquidRef.current = 0;
+    setOhneRahmen([]); ohneRahmenRef.current = [];
     if (timer.current) clearTimeout(timer.current);
     const res = await cockpitLayoutZuruecksetzen();
     setStatus(res.ok ? "gespeichert" : "fehler");
@@ -454,11 +463,14 @@ export default function CockpitGrid({
     if (!w) return null;
     const Icon = ICONS[id] ?? Activity;
     return (
-      <section className="ck-panel" data-w={id} data-frei={FREI.has(id)} data-zu={!!zu[id]} style={{ ["--ck-i" as string]: i }} aria-label={w.name}>
+      <section className="ck-panel" data-w={id} data-frei={FREI.has(id)} data-zu={!!zu[id]} data-ohne-rahmen={ohneRahmen.includes(id)} style={{ ["--ck-i" as string]: i }} aria-label={w.name}>
         <header className={`ck-kopf ${schmal ? "" : "ck-griff"}`} title={schmal ? undefined : "Ziehen zum Verschieben · Doppelklick klappt zu/auf"} onDoubleClick={() => klappen(id, zu[id] ? "auf" : "zu")}>
           <span className="ck-abzeichen"><Icon size={15} /></span>
           <span className="ck-titel">{w.name}</span>
           <div className="ck-kopf-rechts">
+            <button type="button" className="ck-icon-knopf ck-kein-zug ck-klapp" aria-label={ohneRahmen.includes(id) ? `Rahmen von ${w.name} zeigen` : `Rahmen von ${w.name} ausblenden`} title={ohneRahmen.includes(id) ? "Rahmen wieder zeigen" : "Rahmen ausblenden – nur der Inhalt bleibt sichtbar"} onClick={() => rahmenUmschalten(id)}>
+              {ohneRahmen.includes(id) ? <Square size={14} /> : <SquareDashed size={14} />}
+            </button>
             <button type="button" className="ck-icon-knopf ck-kein-zug ck-klapp" aria-label={`Nur ${w.name} offen lassen`} title="Nur dieses Fenster offen – alle anderen zuklappen" onClick={() => klappen(id, "nurDieses")}>
               <Focus size={14} />
             </button>

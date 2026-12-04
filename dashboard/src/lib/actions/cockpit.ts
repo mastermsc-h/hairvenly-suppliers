@@ -48,7 +48,7 @@ export async function speichereCockpitLayout(layout: CockpitLayout): Promise<Erg
   const aus = (Array.isArray(layout?.aus) ? layout.aus : []).filter((id) => WIDGET_IDS.has(id));
   // Felder, die ein älterer, noch offener Browser-Tab nicht kennt (undefined), aus dem gespeicherten
   // Stand übernehmen statt sie zu löschen – sonst gehen z. B. die zugeklappten Fenster verloren.
-  const fehlt = layout?.zu === undefined || layout?.vorFokus === undefined || layout?.deckkraft === undefined || layout?.glas === undefined || layout?.liquid === undefined;
+  const fehlt = layout?.zu === undefined || layout?.vorFokus === undefined || layout?.deckkraft === undefined || layout?.glas === undefined || layout?.liquid === undefined || layout?.ohneRahmen === undefined;
   const alt = fehlt
     ? (((await createServiceClient().from("cockpit_layout").select("layout").eq("user_id", profile.id).maybeSingle()).data?.layout ?? {}) as Partial<CockpitLayout>)
     : {};
@@ -57,16 +57,18 @@ export async function speichereCockpitLayout(layout: CockpitLayout): Promise<Erg
   if (layout && layout.deckkraft === undefined) layout.deckkraft = alt.deckkraft;
   if (layout && layout.glas === undefined) layout.glas = alt.glas;
   if (layout && layout.liquid === undefined) layout.liquid = alt.liquid;
+  if (layout && layout.ohneRahmen === undefined) layout.ohneRahmen = alt.ohneRahmen;
   const zu = Object.fromEntries(Object.entries(layout?.zu ?? {}).filter(([id, h]) => WIDGET_IDS.has(id) && zahl(h) && h > 0));
   const vorFokus = Array.isArray(layout?.vorFokus)
     ? layout.vorFokus.filter((it) => WIDGET_IDS.has(it?.i) && zahl(it.x) && zahl(it.y) && zahl(it.w) && zahl(it.h)).map((it) => ({ i: it.i, x: it.x, y: it.y, w: it.w, h: it.h }))
     : null;
   const deckkraft = typeof layout?.deckkraft === "number" && Number.isFinite(layout.deckkraft) ? Math.round(Math.max(0, Math.min(1, layout.deckkraft)) * 100) / 100 : undefined;
   const glas = typeof layout?.glas === "number" && Number.isFinite(layout.glas) ? Math.round(Math.max(0, Math.min(30, layout.glas))) : undefined;
+  const ohneRahmen = Array.isArray(layout?.ohneRahmen) ? [...new Set(layout.ohneRahmen.filter((id) => WIDGET_IDS.has(id)))] : undefined;
   const liquid = typeof layout?.liquid === "number" && Number.isFinite(layout.liquid) ? Math.round(Math.max(0, Math.min(100, layout.liquid))) : undefined;
   const { error } = await createServiceClient()
     .from("cockpit_layout")
-    .upsert({ user_id: profile.id, layout: { items, aus, adern: layout?.adern !== false, abstand: typeof layout?.abstand === "number" && Number.isFinite(layout.abstand) ? Math.max(4, Math.min(32, Math.round(layout.abstand))) : 12, stil: layout?.stil === "glas" || layout?.stil === "aurora" ? layout.stil : "standard", raster: layout?.raster === 2 ? 2 : undefined, zu, vorFokus, deckkraft, glas, liquid }, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
+    .upsert({ user_id: profile.id, layout: { items, aus, adern: layout?.adern !== false, abstand: typeof layout?.abstand === "number" && Number.isFinite(layout.abstand) ? Math.max(4, Math.min(32, Math.round(layout.abstand))) : 12, stil: layout?.stil === "glas" || layout?.stil === "aurora" ? layout.stil : "standard", raster: layout?.raster === 2 ? 2 : undefined, zu, vorFokus, deckkraft, glas, liquid, ohneRahmen }, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
