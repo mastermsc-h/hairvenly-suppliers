@@ -74,6 +74,16 @@ check("Einnahme + Ausgabe gemischt → Fehler", E.kombiniereArten(A, ["g", "h"])
 check("Keine Art → Fehler", E.kombiniereArten(A, []).ok, false);
 check("Unbekannte Art → Fehler", E.kombiniereArten(A, ["x"]).ok, false);
 
+// Aufteilen
+const t = E.teileAuf(A, [{ artId: "f", betrag: "200" }, { artId: "h", betrag: "100" }, { artId: "w", betrag: "200,00" }]);
+check("Aufteilen: Verkauf + Salon gemischt erlaubt, sortiert", t.ok && t.positionen.map((p) => [p.name, p.bereich, p.betrag]), [["Extensions (Ware)", "verkauf", 200], ["Hochsetzen", "salon", 100], ["Färben", "salon", 200]]);
+check("Aufteilen: Summe", t.summe, 500);
+check("Aufteilen: Betrag fehlt → Fehler", E.teileAuf(A, [{ artId: "f", betrag: "200" }, { artId: "h", betrag: "" }]).ok, false);
+check("Aufteilen: nur eine Position → Fehler", E.teileAuf(A, [{ artId: "f", betrag: "200" }]).ok, false);
+check("Aufteilen: Einnahme + Ausgabe → Fehler", E.teileAuf(A, [{ artId: "f", betrag: "20" }, { artId: "g", betrag: "5" }]).ok, false);
+check("Aufteilen: Art doppelt → Fehler", E.teileAuf(A, [{ artId: "f", betrag: "20" }, { artId: "f", betrag: "5" }]).ok, false);
+check("Aufteilen: zwei Ausgaben ok", E.teileAuf(A.concat([{ id: "r", name: "Reinigung", bereich: "ausgabe", sortierung: 230 }]), [{ artId: "g", betrag: "5" }, { artId: "r", betrag: "7,5" }]).summe, 12.5);
+
 // Summen
 const z = (o) => ({ id: "x", employeeId: "a", employeeName: "Dana", artName: "Hochsetzen", bereich: "salon", betrag: 100, zeitpunkt: "2026-11-05T10:00:00Z", notiz: null, storniertAm: null, storniertVon: null, ...o });
 const s = E.summiere([

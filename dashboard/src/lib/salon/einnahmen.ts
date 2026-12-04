@@ -103,6 +103,35 @@ export function kombiniereArten(
   return { ok: true, ids: liste.map((a) => a.id), name: liste.map((a) => a.name).join(" + "), bereich: liste[0].bereich };
 }
 
+/**
+ * Betrag auf mehrere Arten aufteilen (500 € = 200 € Färben + 100 € Hochsetzen + 200 € Extensions).
+ * Jede Position wird eine eigene Zeile im selben Vorgang und zählt in ihrem Bereich — deshalb
+ * dürfen hier Verkauf und Salon gemischt werden, Einnahmen und Ausgaben aber nicht.
+ */
+export function teileAuf(
+  arten: Pick<EinnahmeArt, "id" | "name" | "bereich" | "sortierung">[],
+  positionen: { artId: string; betrag: string }[],
+): { ok: true; positionen: { artId: string; name: string; bereich: Bereich; betrag: number }[]; summe: number } | { ok: false; error: string } {
+  if (positionen.length < 2) return { ok: false, error: "Zum Aufteilen mindestens zwei Arten wählen" };
+  if (new Set(positionen.map((p) => p.artId)).size !== positionen.length) return { ok: false, error: "Jede Art nur einmal aufteilen" };
+  const liste = [];
+  for (const p of positionen) {
+    const art = arten.find((a) => a.id === p.artId);
+    if (!art) return { ok: false, error: "Eine gewählte Art gibt es nicht mehr — bitte neu auswählen" };
+    const betrag = parseBetrag(p.betrag);
+    if (betrag == null || betrag <= 0) return { ok: false, error: `Bitte einen Betrag für „${art.name}“ eingeben` };
+    liste.push({ artId: art.id, name: art.name, bereich: art.bereich, betrag, sortierung: art.sortierung });
+  }
+  const ausgaben = liste.filter((p) => p.bereich === "ausgabe").length;
+  if (ausgaben > 0 && ausgaben < liste.length) return { ok: false, error: "Einnahmen und Ausgaben bitte getrennt erfassen" };
+  liste.sort((a, b) => a.sortierung - b.sortierung || a.name.localeCompare(b.name));
+  return {
+    ok: true,
+    positionen: liste.map(({ artId, name, bereich, betrag }) => ({ artId, name, bereich, betrag })),
+    summe: r2(liste.reduce((s, p) => s + p.betrag, 0)),
+  };
+}
+
 /** Prüft eine Eingabe (Gerät oder Admin); gibt die Fehlermeldung zurück oder null. */
 export function pruefeEinnahme(
   e: { betrag: number | null; zeitpunktIso: string | null; notiz: string | null },

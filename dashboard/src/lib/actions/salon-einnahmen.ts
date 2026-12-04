@@ -9,12 +9,14 @@ import { aktuellerKopplungsCode, mintKopplungToken, pruefeKopplungsCode } from "
 import type { FeatureKey } from "@/lib/types";
 import {
   ADMIN_MAX_TAGE_ZURUECK,
+  MAX_TAGE_ZURUECK,
   berlinDatum,
   berlinLokalZuIso,
   darfMitarbeiterStornieren,
   kombiniereArten,
   parseBetrag,
   pruefeEinnahme,
+  teileAuf,
   type Bereich,
   type EinnahmeArt,
 } from "@/lib/salon/einnahmen";
@@ -25,6 +27,8 @@ type Ergebnis<T> = ({ ok: true } & T) | { ok: false; error: string };
 /** Eigener Eintrag, wie ihn der Mitarbeiter am Gerät sieht. */
 export interface EigeneEinnahme {
   id: string;
+  /** Gleiche ID = Positionen eines aufgeteilten Betrags */
+  vorgangId: string | null;
   /** Wer die Einnahme gemacht hat (kann ein anderer sein als der Erfassende) */
   fuerName: string;
   artName: string;
@@ -99,6 +103,39 @@ async function mitarbeiterPerPin(svc: Svc, pin: string, zweck: string): Promise<
   return { ok: true, ma: data };
 }
 
+/** Aufgeteilten Betrag als ein Vorgang speichern: je Position eine Zeile (zählt in ihrem Bereich). */
+async function positionenSpeichern(
+  svc: Svc,
+  arten: EinnahmeArt[],
+  aufteilung: { artId: string; betrag: string }[],
+  zeitpunktIso: string | null,
+  notiz: string | null,
+  maxTage: number,
+  basis: Record<string, string>,
+): Promise<Ergebnis<object>> {
+  const t = teileAuf(arten, aufteilung);
+  if (!t.ok) return t;
+  for (const p of t.positionen) {
+    const fehler = pruefeEinnahme({ betrag: p.betrag, zeitpunktIso, notiz }, new Date(), maxTage);
+    if (fehler) return { ok: false, error: `${p.name}: ${fehler}` };
+  }
+  const vorgangId = crypto.randomUUID();
+  const { error } = await svc.from("salon_einnahmen").insert(
+    t.positionen.map((p) => ({
+      ...basis,
+      vorgang_id: vorgangId,
+      art_id: p.artId,
+      art_ids: [p.artId],
+      art_name: p.name,
+      bereich: p.bereich,
+      betrag: p.betrag,
+      zeitpunkt: zeitpunktIso,
+      notiz,
+    })),
+  );
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
 async function ladeArten(svc: Svc, nurAktive: boolean): Promise<EinnahmeArt[]> {
   let q = svc.from("salon_einnahme_arten").select("id, name, bereich, sortierung, aktiv").order("sortierung").order("name");
   if (nurAktive) q = q.eq("aktiv", true);
@@ -117,7 +154,7 @@ async function heuteVon(svc: Svc, employeeId: string): Promise<EigeneEinnahme[]>
   const seit = new Date(jetzt.getTime() - 36 * 3600000).toISOString();
   const { data } = await svc
     .from("salon_einnahmen")
-    .select("id, employee_id, art_name, bereich, betrag, zeitpunkt, notiz, storniert_am, created_at, salon_employees!salon_einnahmen_employee_id_fkey(name)")
+    .select("id, vorgang_id, employee_id, art_name, bereich, betrag, zeitpunkt, notiz, storniert_am, created_at, salon_employees!salon_einnahmen_employee_id_fkey(name)")
     .eq("erfasst_durch", employeeId)
     .gte("created_at", seit)
     .order("created_at", { ascending: false });
@@ -125,6 +162,7 @@ async function heuteVon(svc: Svc, employeeId: string): Promise<EigeneEinnahme[]>
     .filter((r) => berlinDatum(r.created_at) === berlinDatum(jetzt))
     .map((r) => ({
       id: r.id,
+      vorgangId: r.vorgang_id,
       fuerName: (r.salon_employees as unknown as { name: string } | null)?.name ?? "?",
       artName: r.art_name,
       bereich: r.bereich as Bereich,
@@ -153,6 +191,8 @@ export async function einnahmeErfassen(input: {
   artIds?: string[];
   /** Alt (Geräte mit noch nicht neu geladener Seite) */
   artId?: string;
+  /** Betrag aufgeteilt je Art (statt artIds + betrag) */
+  aufteilung?: { artId: string; betrag: string }[];
   betrag: string;
   /** Bremer Ortszeit "YYYY-MM-DDTHH:mm" */
   zeitpunkt: string;
@@ -161,9 +201,20 @@ export async function einnahmeErfassen(input: {
   const svc = createServiceClient();
   const r = await mitarbeiterPerPin(svc, input.pin, "einnahme");
   if (!r.ok) return r;
-  const betrag = parseBetrag(input.betrag);
   const zeitpunktIso = berlinLokalZuIso(input.zeitpunkt);
   const notiz = input.notiz.trim() || null;
+  if (input.aufteilung) {
+    const { data: fuer } = await svc.from("salon_employees").select("id").eq("id", input.fuerId).eq("active", true).maybeSingle();
+    if (!fuer) return { ok: false, error: "Bitte auswählen, wer die Einnahme gemacht hat" };
+    const t = await positionenSpeichern(svc, await ladeArten(svc, true), input.aufteilung, zeitpunktIso, notiz, MAX_TAGE_ZURUECK, {
+      employee_id: fuer.id,
+      erfasst_durch: r.ma.id,
+    });
+    if (!t.ok) return t;
+    revalidatePath("/salon-admin/einnahmen");
+    return { ok: true, heute: await heuteVon(svc, r.ma.id) };
+  }
+  const betrag = parseBetrag(input.betrag);
   const fehler = pruefeEinnahme({ betrag, zeitpunktIso, notiz }, new Date());
   if (fehler) return { ok: false, error: fehler };
   const art = kombiniereArten(await ladeArten(svc, true), input.artIds ?? (input.artId ? [input.artId] : []));
@@ -191,12 +242,16 @@ export async function einnahmeStornierenMitarbeiter(input: { pin: string; id: st
   const svc = createServiceClient();
   const r = await mitarbeiterPerPin(svc, input.pin, "einnahme_storno");
   if (!r.ok) return r;
-  const { data: z } = await svc.from("salon_einnahmen").select("erfasst_durch, storniert_am, created_at").eq("id", input.id).maybeSingle();
+  const { data: z } = await svc.from("salon_einnahmen").select("erfasst_durch, storniert_am, created_at, vorgang_id").eq("id", input.id).maybeSingle();
   // „Eigene“ = selbst erfasste (nicht: für einen selbst erfasste)
   if (!z || !z.erfasst_durch || !darfMitarbeiterStornieren({ employeeId: z.erfasst_durch, storniertAm: z.storniert_am, erfasstAm: z.created_at }, r.ma.id, new Date())) {
     return { ok: false, error: "Nur eigene Einträge von heute können storniert werden" };
   }
-  const { error } = await svc.from("salon_einnahmen").update({ storniert_am: new Date().toISOString(), storniert_von: "mitarbeiter" }).eq("id", input.id);
+  // Aufgeteilter Betrag: alle Positionen des Vorgangs zusammen stornieren
+  const upd = svc.from("salon_einnahmen").update({ storniert_am: new Date().toISOString(), storniert_von: "mitarbeiter" });
+  const { error } = z.vorgang_id
+    ? await upd.eq("vorgang_id", z.vorgang_id).eq("erfasst_durch", r.ma.id).is("storniert_am", null)
+    : await upd.eq("id", input.id);
   if (error) return { ok: false, error: error.message };
   revalidatePath("/salon-admin/einnahmen");
   return { ok: true, heute: await heuteVon(svc, r.ma.id) };
@@ -228,6 +283,8 @@ export async function einnahmeAdminSpeichern(input: {
   id?: string;
   employeeId: string;
   artIds: string[];
+  /** Nur beim Nachtragen: Betrag aufgeteilt je Art */
+  aufteilung?: { artId: string; betrag: string }[];
   betrag: string;
   /** Bremer Ortszeit "YYYY-MM-DDTHH:mm" */
   zeitpunkt: string;
@@ -235,13 +292,22 @@ export async function einnahmeAdminSpeichern(input: {
 }): Promise<Ergebnis<object>> {
   await requireEinnahmenAdmin();
   const svc = createServiceClient();
-  const betrag = parseBetrag(input.betrag);
   const zeitpunktIso = berlinLokalZuIso(input.zeitpunkt);
   const notiz = input.notiz.trim() || null;
-  const fehler = pruefeEinnahme({ betrag, zeitpunktIso, notiz }, new Date(), ADMIN_MAX_TAGE_ZURUECK);
-  if (fehler) return { ok: false, error: fehler };
   const { data: ma } = await svc.from("salon_employees").select("id").eq("id", input.employeeId).maybeSingle();
   if (!ma) return { ok: false, error: "Bitte einen Mitarbeiter auswählen" };
+  if (input.aufteilung && !input.id) {
+    const t = await positionenSpeichern(svc, await ladeArten(svc, false), input.aufteilung, zeitpunktIso, notiz, ADMIN_MAX_TAGE_ZURUECK, {
+      employee_id: ma.id,
+      erfasst_von: "admin",
+    });
+    if (!t.ok) return t;
+    revalidatePath("/salon-admin/einnahmen");
+    return { ok: true };
+  }
+  const betrag = parseBetrag(input.betrag);
+  const fehler = pruefeEinnahme({ betrag, zeitpunktIso, notiz }, new Date(), ADMIN_MAX_TAGE_ZURUECK);
+  if (fehler) return { ok: false, error: fehler };
 
   let alt: {
     employee_id: string; art_id: string | null; art_ids: string[] | null; art_name: string; bereich: string; betrag: number;

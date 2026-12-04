@@ -46,14 +46,14 @@ export default async function EinnahmenPage({ searchParams }: { searchParams: Pr
   type Row = {
     id: string; employee_id: string; art_name: string; bereich: Bereich; betrag: number; zeitpunkt: string;
     notiz: string | null; storniert_am: string | null; storniert_von: "mitarbeiter" | "admin" | null;
-    art_id: string | null; art_ids: string[] | null; erfasst_von: "mitarbeiter" | "admin"; geaendert_am: string | null; erfasst_durch: string | null;
+    art_id: string | null; art_ids: string[] | null; vorgang_id: string | null; erfasst_von: "mitarbeiter" | "admin"; geaendert_am: string | null; erfasst_durch: string | null;
     original: { betrag: number; art_name: string; zeitpunkt: string; notiz: string | null } | null;
   };
   const rows: Row[] = [];
   for (let ab = 0; ; ab += 1000) {
     let q = svc
       .from("salon_einnahmen")
-      .select("id, employee_id, art_name, bereich, betrag, zeitpunkt, notiz, storniert_am, storniert_von, art_id, art_ids, erfasst_von, geaendert_am, original, erfasst_durch")
+      .select("id, employee_id, art_name, bereich, betrag, zeitpunkt, notiz, storniert_am, storniert_von, art_id, art_ids, vorgang_id, erfasst_von, geaendert_am, original, erfasst_durch")
       .gte("zeitpunkt", vonIso)
       .lt("zeitpunkt", bisIso)
       .order("zeitpunkt", { ascending: false })
@@ -76,6 +76,22 @@ export default async function EinnahmenPage({ searchParams }: { searchParams: Pr
   const maOptionen: MitarbeiterOption[] = (emps ?? []).map((e) => ({ id: e.id, name: e.name, active: e.active }));
   const zugang = (emps ?? []).filter((e) => e.active).map((e) => ({ id: e.id, name: e.name as string, erlaubt: !!e.einnahmen_erlaubt }));
   const rowById = new Map(rows.map((r) => [r.id, r]));
+  // Aufgeteilte Beträge: ALLE Positionen eines Vorgangs nachladen – unabhängig von Bereich-/
+  // Mitarbeiter-Filter, sonst fehlt bei "Nur Salon" z.B. die Extensions-Position in der Summe.
+  // Summe = nicht stornierte Positionen; ist der ganze Vorgang storniert, die ursprüngliche Summe.
+  const vorgangIds = [...new Set(rows.map((r) => r.vorgang_id).filter((v): v is string => !!v))];
+  const positionen: { vorgang_id: string; betrag: number; storniert_am: string | null }[] = [];
+  for (let i = 0; i < vorgangIds.length; i += 200) {
+    const { data } = await svc.from("salon_einnahmen").select("vorgang_id, betrag, storniert_am").in("vorgang_id", vorgangIds.slice(i, i + 200));
+    positionen.push(...((data ?? []) as typeof positionen));
+  }
+  const vorgaenge = new Map<string, { summe: number; anzahl: number }>();
+  for (const id of vorgangIds) {
+    const alle = positionen.filter((p) => p.vorgang_id === id);
+    const aktiv = alle.filter((p) => !p.storniert_am);
+    const basis = aktiv.length ? aktiv : alle;
+    vorgaenge.set(id, { summe: Math.round(basis.reduce((s, p) => s + Number(p.betrag), 0) * 100) / 100, anzahl: basis.length });
+  }
   const originalText = (o: NonNullable<Row["original"]>) =>
     `Ursprünglich vom Mitarbeiter: ${eur(Number(o.betrag))} · ${o.art_name} · ${deDatum(berlinDatum(o.zeitpunkt))} ${berlinZeit(o.zeitpunkt)}${o.notiz ? ` · ${o.notiz}` : ""}`;
 
@@ -334,6 +350,12 @@ export default async function EinnahmenPage({ searchParams }: { searchParams: Pr
                       {z.artName}
                     </td>
                     <td className="py-2 px-2 text-neutral-600 max-w-xs">
+                      {(() => {
+                        const v = rowById.get(z.id)!.vorgang_id ? vorgaenge.get(rowById.get(z.id)!.vorgang_id!) : null;
+                        return v && v.anzahl > 1 ? (
+                          <div className="text-[11px] text-amber-700">Teil von {eur(v.summe)} ({v.anzahl} Positionen)</div>
+                        ) : null;
+                      })()}
                       {z.notiz}
                       {(() => {
                         const r = rowById.get(z.id)!;

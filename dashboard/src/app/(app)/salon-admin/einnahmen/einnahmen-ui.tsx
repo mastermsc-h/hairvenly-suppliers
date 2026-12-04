@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Pencil, Plus, Save, Smartphone, X } from "lucide-react";
 import { einnahmeAdminSpeichern, einnahmeArtSpeichern, einnahmeStornoAdmin, einnahmenKopplungsLink, einnahmenZugangSetzen } from "@/lib/actions/salon-einnahmen";
-import { ALLE_BEREICHE, BEREICH_LABEL, EINNAHME_BEREICHE, berlinLokal, type Bereich, type EinnahmeArt } from "@/lib/salon/einnahmen";
+import { ALLE_BEREICHE, BEREICH_LABEL, EINNAHME_BEREICHE, berlinLokal, parseBetrag, type Bereich, type EinnahmeArt } from "@/lib/salon/einnahmen";
 
 export interface MitarbeiterOption {
   id: string;
@@ -64,6 +64,8 @@ function EinnahmeDialog({
 }: DialogProps & { eintrag: EintragEdit | null; modus: Modus; onClose: () => void }) {
   const [employeeId, setEmployeeId] = useState(eintrag?.employeeId ?? "");
   const [artIds, setArtIds] = useState<string[]>(eintrag?.artIds ?? []);
+  const [aufteilen, setAufteilen] = useState(false);
+  const [teile, setTeile] = useState<Record<string, string>>({});
   const [betrag, setBetrag] = useState(eintrag ? eintrag.betrag.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "");
   const [zeitpunkt, setZeitpunkt] = useState(eintrag?.zeitpunkt ?? berlinLokal(new Date()));
   const [notiz, setNotiz] = useState(eintrag?.notiz ?? "");
@@ -78,20 +80,32 @@ function EinnahmeDialog({
   const bereiche: Bereich[] = eintrag ? ALLE_BEREICHE : modus === "ausgabe" ? ["ausgabe"] : EINNAHME_BEREICHE;
   const ausgabe = modus === "ausgabe";
   const gewaehlt = artOptionen.filter((a) => artIds.includes(a.id));
+  // Neu: Betrag optional je Art aufteilen (Pflicht bei Verkauf + Salon gemischt).
+  // Bearbeiten betrifft immer nur eine Zeile → dort ein Betrag, ein Bereich.
+  const gemischt = new Set(gewaehlt.map((a) => a.bereich)).size > 1;
+  const aufgeteilt = !eintrag && gewaehlt.length > 1 && (aufteilen || gemischt);
+  const teilSumme = gewaehlt.reduce((s, a) => s + (parseBetrag(teile[a.id] ?? "") ?? 0), 0);
 
-  // Mehrere Arten (z.B. Färben + Hochsetzen) teilen sich einen Betrag — nur innerhalb eines Bereichs
   function artTippen(id: string, bereich: Bereich) {
     setArtIds((ids) => {
       if (ids.includes(id)) return ids.filter((x) => x !== id);
       const andererBereich = arten.some((a) => ids.includes(a.id) && a.bereich !== bereich);
-      return andererBereich ? [id] : [...ids, id];
+      return eintrag && andererBereich ? [id] : [...ids, id];
     });
   }
 
   function speichern() {
     setFehler(null);
     start(async () => {
-      const r = await einnahmeAdminSpeichern({ id: eintrag?.id, employeeId, artIds, betrag, zeitpunkt, notiz });
+      const r = await einnahmeAdminSpeichern({
+        id: eintrag?.id,
+        employeeId,
+        artIds,
+        aufteilung: aufgeteilt ? gewaehlt.map((a) => ({ artId: a.id, betrag: teile[a.id] ?? "" })) : undefined,
+        betrag,
+        zeitpunkt,
+        notiz,
+      });
       if (!r.ok) return setFehler(r.error);
       router.refresh();
       onClose();
@@ -120,7 +134,7 @@ function EinnahmeDialog({
             </select>
           </label>
           <div className={`${label} sm:col-span-2`}>
-            Art <span className="normal-case tracking-normal font-normal text-neutral-400">· mehrere möglich, ein Gesamtbetrag</span>
+            Art <span className="normal-case tracking-normal font-normal text-neutral-400">· mehrere möglich</span>
             <div className="mt-1 space-y-2">
               {bereiche.map((b) => {
                 const liste = artOptionen.filter((a) => a.bereich === b);
@@ -151,10 +165,47 @@ function EinnahmeDialog({
               })}
             </div>
           </div>
-          <label className={label}>
-            {gewaehlt.length > 1 ? "Gesamtbetrag (€)" : "Betrag (€)"}
-            <input value={betrag} onChange={(e) => setBetrag(e.target.value.replace(/[^\d.,]/g, ""))} inputMode="decimal" placeholder="0,00" className={`${feld} tabular-nums`} />
-          </label>
+          {!eintrag && gewaehlt.length > 1 && (
+            <div className="sm:col-span-2 flex flex-wrap items-center gap-2 text-sm">
+              <button type="button" disabled={gemischt} onClick={() => setAufteilen(false)} className={`rounded-lg px-3 py-1.5 disabled:opacity-40 ${!aufgeteilt ? "bg-neutral-900 text-white" : "bg-neutral-100 text-neutral-600"}`}>
+                Ein Gesamtbetrag
+              </button>
+              <button type="button" onClick={() => setAufteilen(true)} className={`rounded-lg px-3 py-1.5 ${aufgeteilt ? "bg-amber-500 text-neutral-950" : "bg-neutral-100 text-neutral-600"}`}>
+                Betrag aufteilen
+              </button>
+              {gemischt && <span className="text-xs text-neutral-500">Verkauf + Salon gemischt → je Art aufteilen</span>}
+            </div>
+          )}
+          {aufgeteilt ? (
+            <div className={`${label} sm:col-span-2`}>
+              Betrag je Art (€)
+              <div className="mt-1 space-y-1.5">
+                {gewaehlt.map((a) => (
+                  <div key={a.id} className="flex items-center gap-2 normal-case tracking-normal">
+                    <span className="flex-1 text-sm font-medium text-neutral-800">
+                      {a.name} <span className="text-xs font-normal text-neutral-400">{BEREICH_LABEL[a.bereich]}</span>
+                    </span>
+                    <input
+                      value={teile[a.id] ?? ""}
+                      onChange={(e) => setTeile((t) => ({ ...t, [a.id]: e.target.value.replace(/[^\d.,]/g, "") }))}
+                      inputMode="decimal"
+                      placeholder="0,00"
+                      className="w-32 rounded-lg border border-neutral-300 px-3 py-1.5 text-sm tabular-nums text-right"
+                    />
+                  </div>
+                ))}
+                <div className="flex justify-between border-t border-neutral-200 pt-1.5 text-sm normal-case tracking-normal">
+                  <span className="text-neutral-500">Summe</span>
+                  <span className="font-semibold tabular-nums">{teilSumme.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <label className={label}>
+              {gewaehlt.length > 1 ? "Gesamtbetrag (€)" : "Betrag (€)"}
+              <input value={betrag} onChange={(e) => setBetrag(e.target.value.replace(/[^\d.,]/g, ""))} inputMode="decimal" placeholder="0,00" className={`${feld} tabular-nums`} />
+            </label>
+          )}
           <label className={label}>
             Datum & Uhrzeit
             <input type="datetime-local" value={zeitpunkt} onChange={(e) => setZeitpunkt(e.target.value)} className={feld} />

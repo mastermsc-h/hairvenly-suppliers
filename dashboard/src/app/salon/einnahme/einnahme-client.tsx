@@ -10,7 +10,7 @@ import {
   type EigeneEinnahme,
   type EinnahmenSitzung,
 } from "@/lib/actions/salon-einnahmen";
-import { BEREICH_LABEL, EINNAHME_BEREICHE, berlinLokal, berlinZeit, type Bereich } from "@/lib/salon/einnahmen";
+import { BEREICH_LABEL, EINNAHME_BEREICHE, berlinLokal, berlinZeit, parseBetrag, type Bereich } from "@/lib/salon/einnahmen";
 
 const eur = (n: number) => n.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
 /** Geteiltes iPad: nach so langer Untätigkeit zurück zur PIN */
@@ -97,9 +97,11 @@ function Formular({
 }) {
   const [modus, setModus] = useState<"einnahme" | "ausgabe">("einnahme");
   const [fuerId, setFuerId] = useState<string | null>(null);
-  // Mehrere Arten möglich (z.B. Färben + Hochsetzen), aber nur aus einem Bereich
+  // Mehrere Arten möglich (z.B. Färben + Hochsetzen): ein Gesamtbetrag oder aufgeteilt je Art
   const [artIds, setArtIds] = useState<string[]>([]);
   const [betrag, setBetrag] = useState("");
+  const [aufteilen, setAufteilen] = useState(false);
+  const [teile, setTeile] = useState<Record<string, string>>({});
   const [zeitpunkt, setZeitpunkt] = useState(() => berlinLokal(new Date()));
   const [zeitGeaendert, setZeitGeaendert] = useState(false);
   const [notiz, setNotiz] = useState("");
@@ -127,14 +129,14 @@ function Formular({
   const gewaehlt = sitzung.arten.filter((a) => artIds.includes(a.id));
   const artName = gewaehlt.map((a) => a.name).join(" + ");
 
-  function artTippen(id: string, bereich: Bereich) {
+  // Verkauf + Salon gemischt (z.B. Extensions + Färben) geht nur aufgeteilt — jede Position zählt in ihrem Bereich
+  const gemischt = new Set(gewaehlt.map((a) => a.bereich)).size > 1;
+  const aufgeteilt = gewaehlt.length > 1 && (aufteilen || gemischt);
+  const teilSumme = gewaehlt.reduce((s, a) => s + (parseBetrag(teile[a.id] ?? "") ?? 0), 0);
+
+  function artTippen(id: string) {
     aktiv();
-    setArtIds((ids) => {
-      if (ids.includes(id)) return ids.filter((x) => x !== id);
-      // Anderer Bereich (z.B. erst Verkauf, dann Salon) → neu beginnen statt mischen
-      const andererBereich = sitzung.arten.some((a) => ids.includes(a.id) && a.bereich !== bereich);
-      return andererBereich ? [id] : [...ids, id];
-    });
+    setArtIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
   }
   const fuer = sitzung.alle.find((m) => m.id === fuerId) ?? null;
   const ausgabe = modus === "ausgabe";
@@ -147,6 +149,8 @@ function Formular({
     aktiv();
     setModus(m);
     setArtIds([]);
+    setTeile({});
+    setAufteilen(false);
     setFehler(null);
   }
 
@@ -157,12 +161,22 @@ function Formular({
     if (!fuerId) return setFehler(ausgabe ? "Bitte auswählen, wer das Geld ausgegeben hat" : "Bitte auswählen, wer die Einnahme gemacht hat");
     if (artIds.length === 0) return setFehler("Bitte mindestens eine Art auswählen");
     start(async () => {
-      const r = await einnahmeErfassen({ pin, fuerId, artIds, betrag, zeitpunkt, notiz });
+      const r = await einnahmeErfassen(
+        aufgeteilt
+          ? { pin, fuerId, aufteilung: gewaehlt.map((a) => ({ artId: a.id, betrag: teile[a.id] ?? "" })), betrag: "", zeitpunkt, notiz }
+          : { pin, fuerId, artIds, betrag, zeitpunkt, notiz },
+      );
       if (!r.ok) return setFehler(r.error);
       onHeute(r.heute);
-      setGespeichert(`${ausgabe ? "Ausgabe" : "Einnahme"} ${betrag.trim()} € · ${artName} · ${fuer?.name ?? ""}`);
+      setGespeichert(
+        aufgeteilt
+          ? `${ausgabe ? "Ausgabe" : "Einnahme"} ${eur(teilSumme)} · ${gewaehlt.map((a) => `${a.name} ${teile[a.id]} €`).join(" + ")} · ${fuer?.name ?? ""}`
+          : `${ausgabe ? "Ausgabe" : "Einnahme"} ${betrag.trim()} € · ${artName} · ${fuer?.name ?? ""}`,
+      );
       setFuerId(null);
       setArtIds([]);
+      setTeile({});
+      setAufteilen(false);
       setBetrag("");
       setNotiz("");
       setZeitGeaendert(false);
@@ -172,7 +186,9 @@ function Formular({
 
   function stornieren(id: string) {
     aktiv();
-    if (!confirm("Diesen Eintrag stornieren?")) return;
+    const h = sitzung.heute.find((x) => x.id === id);
+    const teileVorgang = h?.vorgangId ? sitzung.heute.filter((x) => x.vorgangId === h.vorgangId && !x.storniert).length : 1;
+    if (!confirm(teileVorgang > 1 ? `Diesen Eintrag mit allen ${teileVorgang} Positionen stornieren?` : "Diesen Eintrag stornieren?")) return;
     start(async () => {
       const r = await einnahmeStornierenMitarbeiter({ pin, id });
       if (!r.ok) return setFehler(r.error);
@@ -245,7 +261,7 @@ function Formular({
                 {arten.map((a) => (
                   <button
                     key={a.id}
-                    onClick={() => artTippen(a.id, g)}
+                    onClick={() => artTippen(a.id)}
                     className={`relative rounded-xl px-3 py-4 text-left font-semibold transition active:scale-95 ${
                       artIds.includes(a.id)
                         ? g === "verkauf" ? "bg-sky-600 ring-2 ring-white" : g === "salon" ? "bg-violet-600 ring-2 ring-white" : "bg-rose-600 ring-2 ring-white"
@@ -261,19 +277,68 @@ function Formular({
           );
         })}
 
+        {gewaehlt.length > 1 && (
+          <div className="grid grid-cols-2 gap-2 rounded-2xl bg-neutral-900 p-1">
+            <button
+              onClick={() => {
+                aktiv();
+                setAufteilen(false);
+              }}
+              disabled={gemischt}
+              className={`rounded-xl py-2.5 font-semibold transition disabled:opacity-40 ${!aufgeteilt ? "bg-neutral-700 text-white" : "text-neutral-400"}`}
+            >
+              Ein Gesamtbetrag
+            </button>
+            <button
+              onClick={() => {
+                aktiv();
+                setAufteilen(true);
+              }}
+              className={`rounded-xl py-2.5 font-semibold transition ${aufgeteilt ? "bg-amber-500 text-neutral-950" : "text-neutral-400"}`}
+            >
+              Betrag aufteilen
+            </button>
+          </div>
+        )}
+        {gemischt && <div className="-mt-4 text-xs text-neutral-400">Verkauf und Salon gemischt → bitte je Art den Betrag eintragen.</div>}
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <label className="block">
-            <span className="text-xs uppercase tracking-widest text-neutral-500">
-              {gewaehlt.length > 1 ? `Gesamtbetrag (€) für ${artName}` : "Betrag (€)"}
-            </span>
-            <input
-              value={betrag}
-              onChange={(e) => setBetrag(e.target.value.replace(/[^\d.,]/g, ""))}
-              inputMode="decimal"
-              placeholder="0,00"
-              className="mt-1 w-full rounded-xl border-2 border-neutral-700 px-4 py-4 text-3xl font-bold tabular-nums focus:outline-none focus:border-amber-400"
-            />
-          </label>
+          {aufgeteilt ? (
+            <div className="md:col-span-2 space-y-2">
+              <div className="text-xs uppercase tracking-widest text-neutral-500">Betrag je Art (€)</div>
+              {gewaehlt.map((a) => (
+                <label key={a.id} className="flex items-center gap-3">
+                  <span className="flex-1 font-semibold">
+                    {a.name} <span className="text-xs font-normal text-neutral-500">{BEREICH_LABEL[a.bereich]}</span>
+                  </span>
+                  <input
+                    value={teile[a.id] ?? ""}
+                    onChange={(e) => setTeile((t) => ({ ...t, [a.id]: e.target.value.replace(/[^\d.,]/g, "") }))}
+                    inputMode="decimal"
+                    placeholder="0,00"
+                    className="w-40 rounded-xl border-2 border-neutral-700 px-3 py-3 text-2xl font-bold tabular-nums text-right focus:outline-none focus:border-amber-400"
+                  />
+                </label>
+              ))}
+              <div className="flex items-center justify-between border-t border-neutral-800 pt-2 text-lg">
+                <span className="text-neutral-400">Summe</span>
+                <span className="text-2xl font-bold tabular-nums">{eur(teilSumme)}</span>
+              </div>
+            </div>
+          ) : (
+            <label className="block">
+              <span className="text-xs uppercase tracking-widest text-neutral-500">
+                {gewaehlt.length > 1 ? `Gesamtbetrag (€) für ${artName}` : "Betrag (€)"}
+              </span>
+              <input
+                value={betrag}
+                onChange={(e) => setBetrag(e.target.value.replace(/[^\d.,]/g, ""))}
+                inputMode="decimal"
+                placeholder="0,00"
+                className="mt-1 w-full rounded-xl border-2 border-neutral-700 px-4 py-4 text-3xl font-bold tabular-nums focus:outline-none focus:border-amber-400"
+              />
+            </label>
+          )}
           <label className="block">
             <span className="text-xs uppercase tracking-widest text-neutral-500">Datum & Uhrzeit</span>
             <input
@@ -325,6 +390,15 @@ function Formular({
                     <div className={`font-medium ${h.storniert ? "line-through" : ""}`}>
                       {h.fuerName} <span className="text-neutral-400 font-normal">· {h.artName}</span>
                     </div>
+                    {h.vorgangId && (() => {
+                      // Summe = nicht stornierte Positionen; ist alles storniert, die ursprüngliche Summe
+                      const alle = sitzung.heute.filter((x) => x.vorgangId === h.vorgangId);
+                      const aktiv = alle.filter((x) => !x.storniert);
+                      const vorgang = aktiv.length ? aktiv : alle;
+                      return alle.length > 1 ? (
+                        <div className="text-xs text-amber-400/80">Teil von {eur(vorgang.reduce((s, x) => s + x.betrag, 0))} ({vorgang.length} Positionen)</div>
+                      ) : null;
+                    })()}
                     {h.notiz && <div className="text-xs text-neutral-400 truncate">{h.notiz}</div>}
                   </div>
                   <div className={`tabular-nums font-semibold ${h.storniert ? "line-through" : ""} ${h.bereich === "ausgabe" ? "text-rose-400" : ""}`}>
