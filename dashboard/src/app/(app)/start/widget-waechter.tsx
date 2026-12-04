@@ -129,7 +129,7 @@ export default function WaechterWidget({ staende, katalog, aktivStart, positione
   // Knoten bleiben im Fenster: Abstand vom Rand ~ halbe Knotenbreite bzw. Beschriftungshöhe
   const klein = w < 620 || h < 340;
   // Karten (≈ 210 × 120 px, klein ≈ 150 × 90) bleiben im Fenster
-  const rx = Math.max(60, Math.min(w * 0.36, w / 2 - (klein ? 92 : 112)));
+  const rx = Math.max(60, Math.min(w * 0.36, w / 2 - (klein ? 78 : 98)));
   const haupt = Math.round(Math.max(84, Math.min(128, Math.min(w, h) * 0.34)));
   const n = Math.max(aktiv.length, 1);
   // Standard-Anordnung wie eine Mindmap: Karten abwechselnd rechts und links vom Hauptwächter,
@@ -140,7 +140,7 @@ export default function WaechterWidget({ staende, katalog, aktivStart, positione
     const rechts = i % 2 === 0;
     const proSeite = rechts ? Math.ceil(n / 2) : Math.floor(n / 2);
     const k = Math.floor(i / 2);
-    const rand = klein ? 52 : 70;
+    const rand = klein ? 76 : 96;
     const y = proSeite <= 1 ? h / 2 : rand + (k * (h - 2 * rand)) / (proSeite - 1);
     return { x: w / 2 + (rechts ? 1 : -1) * rx, y };
   };
@@ -205,7 +205,7 @@ export default function WaechterWidget({ staende, katalog, aktivStart, positione
             {!!s?.zeilen.length && (
               <span className="fw-zeilen">
                 {s.zeilen.slice(0, klein ? 2 : 3).map((z, j) => (
-                  <span key={j} className="fw-zeile" data-stufe={z.stufe}><i />{z.label}<b>{z.wert}</b></span>
+                  <span key={j} className="fw-zeile" data-stufe={z.stufe} title={`${z.label}: ${z.wert}`}><i /><span className="fw-zeile-l">{z.label}</span><b>{z.wert}</b></span>
                 ))}
               </span>
             )}

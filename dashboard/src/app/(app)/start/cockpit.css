@@ -1689,3 +1689,32 @@ details.sk-jahr[open] > summary { padding-bottom: 6px; border-bottom: 1px dashed
 /* „+ Wächter“ unten mittig (zwischen den Kartenspalten), Menü öffnet sich darüber */
 .fw-plus-ecke { right: auto; left: 50%; transform: translateX(-50%); bottom: 8px; display: flex; gap: 6px; }
 .fw-menue { right: auto; left: 50%; transform: translateX(-50%); }
+/* Finanzwächter: runde Bubbles (User 04.12.) – groß genug für Name + Zeilen */
+.fw .fw-knoten {
+  width: 176px; height: 176px; border-radius: 50%; padding: 18px 16px; justify-content: center; align-items: center; text-align: center; gap: 3px;
+  background: radial-gradient(circle at 35% 25%, #ffffff 0%, rgba(255, 255, 255, 0.97) 55%, color-mix(in srgb, var(--fw-farbe) 10%, white) 100%);
+  border: 2px solid color-mix(in srgb, var(--fw-farbe) 45%, white);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--fw-farbe) 14%, transparent), 0 16px 34px -18px color-mix(in srgb, var(--fw-farbe) 75%, rgba(40, 20, 90, 0.5));
+}
+.fw .fw-knoten[data-stufe="rot"] { animation: fw-bubble-puls 2.2s ease-in-out infinite; }
+@keyframes fw-bubble-puls { 50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--fw-farbe) 12%, transparent), 0 16px 34px -18px color-mix(in srgb, var(--fw-farbe) 75%, rgba(40, 20, 90, 0.5)); } }
+.fw .fw-knoten[data-stufe="rot"] .fw-knoten-kreis { animation: none; }
+.fw .fw-karte-kopf { flex-direction: column; gap: 2px; }
+.fw .fw-knoten-kreis { width: 30px; height: 30px; }
+.fw .fw-zahl { position: absolute; top: 14px; right: 22px; }
+.fw .fw-knoten-name { text-align: center; font-size: 12.5px; flex: none; }
+.fw .fw-knoten-kurz { text-align: center; font-size: 10.5px; }
+.fw .fw-zeilen { width: 100%; border-top: 1px solid color-mix(in srgb, var(--fw-farbe) 18%, #eee); padding-top: 4px; margin-top: 1px; gap: 1px; }
+.fw .fw-zeile { grid-template-columns: 6px auto auto; justify-content: center; font-size: 10.5px; gap: 4px; line-height: 1.25; }
+.fw .fw-zeile i { width: 6px; height: 6px; }
+.fw .fw-zeile b { font-size: 10.5px; }
+.fw[data-klein="true"] .fw-knoten { width: 140px; height: 140px; padding: 14px 12px; }
+.fw[data-klein="true"] .fw-knoten-kreis { width: 24px; height: 24px; }
+.fw[data-klein="true"] .fw-zahl { top: 8px; right: 14px; }
+.fw .fw-knoten:hover { transform: translate(-50%, -50%) scale(1.05); }
+.fw .fw-zeile { grid-template-columns: 6px minmax(0, auto) auto; max-width: 100%; }
+.fw .fw-zeile-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.fw .fw-zeile b { white-space: nowrap; }
+.fw[data-klein="true"] .fw-zeile { font-size: 9.5px; }
+.fw[data-klein="true"] .fw-zeile b { font-size: 9.5px; }
+.fw[data-klein="true"] .fw-knoten-name { font-size: 11px; }
