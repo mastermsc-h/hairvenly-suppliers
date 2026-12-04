@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { Search, Archive, ExternalLink, Camera, FileText, ArrowRight, Calendar, Printer } from "lucide-react";
+import { Search, Archive, ExternalLink, Camera, FileText, ArrowRight, Calendar, Printer, AlertTriangle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { t, type Locale } from "@/lib/i18n";
 import type { ArchivedSession } from "./page";
 
 const SHOPIFY_STORE_HANDLE = "339520-3";
+const RENDER_LIMIT = 500; // DOM-Schutz: so viele Zeilen gleichzeitig, Suche läuft über ALLE geladenen
 
 const statusBadge: Record<string, string> = {
   verified: "bg-emerald-50 text-emerald-800 border-emerald-300",
@@ -19,11 +20,17 @@ export default function ArchiveList({
   locale,
   from,
   to,
+  totalInRange,
+  capped,
+  maxRows,
 }: {
   sessions: ArchivedSession[];
   locale: Locale;
   from: string;
   to: string;
+  totalInRange: number;
+  capped: boolean;
+  maxRows: number;
 }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
@@ -52,6 +59,11 @@ export default function ArchiveList({
       [s.orderName, s.packedByName ?? "", s.notes ?? ""].join(" ").toLowerCase().includes(q),
     );
   }, [sessions, query]);
+
+  // DOM-Schutz: nur die ersten RENDER_LIMIT Zeilen rendern. Die Suche oben läuft über
+  // ALLE geladenen Sessions, damit eine bestimmte Bestellung immer gefunden wird.
+  const visible = filtered.slice(0, RENDER_LIMIT);
+  const renderCapped = filtered.length > RENDER_LIMIT;
 
   return (
     <div className="space-y-4">
@@ -104,6 +116,17 @@ export default function ArchiveList({
         </div>
       </div>
 
+      {capped && (
+        <div className="flex items-start gap-2 bg-amber-50 border border-amber-300 text-amber-900 rounded-xl px-4 py-3 text-sm">
+          <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+          <div>
+            Der Zeitraum enthält <strong>{totalInRange.toLocaleString(localeStr)}</strong> Sendungen –
+            es werden die neuesten <strong>{maxRows.toLocaleString(localeStr)}</strong> geladen. Grenze
+            den Zeitraum ein, um auch ältere zu sehen.
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-col md:flex-row md:items-center gap-3">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" size={16} />
@@ -116,7 +139,9 @@ export default function ArchiveList({
           />
         </div>
         <div className="text-sm text-neutral-500 whitespace-nowrap">
-          {filtered.length} {t(locale, "shipping.col_order").toLowerCase()}
+          {renderCapped
+            ? `${visible.length} von ${filtered.length} ${t(locale, "shipping.col_order").toLowerCase()}`
+            : `${filtered.length} ${t(locale, "shipping.col_order").toLowerCase()}`}
         </div>
       </div>
 
@@ -141,7 +166,7 @@ export default function ArchiveList({
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((s, idx) => (
+                {visible.map((s, idx) => (
                   <tr
                     key={s.id}
                     className={`border-t border-neutral-100 transition hover:bg-amber-50 ${
@@ -238,6 +263,13 @@ export default function ArchiveList({
               </tbody>
             </table>
           </div>
+          {renderCapped && (
+            <div className="border-t border-neutral-100 px-4 py-3 text-xs text-neutral-500 bg-neutral-50">
+              Es werden {visible.length.toLocaleString(localeStr)} von{" "}
+              {filtered.length.toLocaleString(localeStr)} Treffern angezeigt. Nutze die Suche oben
+              (findet jede geladene Bestellung) oder grenze den Zeitraum ein.
+            </div>
+          )}
         </div>
       )}
     </div>

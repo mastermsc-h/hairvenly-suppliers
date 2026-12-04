@@ -49,56 +49,103 @@ export default async function ArchivePage({
   const toIso = `${to}T23:59:59Z`;
 
   const supabase = await createClient();
-  const { data: rows } = await supabase
+
+  // Gesamtzahl im Zeitraum ermitteln (ungekappt), damit wir NIE still abschneiden.
+  const { count: totalInRange } = await supabase
     .from("pack_sessions")
-    .select(
-      "id, order_name, shopify_order_id, status, started_at, finished_at, fulfilled_at, expected_items, notes, profiles:packed_by(display_name, username)",
-    )
+    .select("id", { count: "exact", head: true })
     .in("status", ["verified", "shipped"])
     .gte("finished_at", fromIso)
-    .lte("finished_at", toIso)
-    .order("finished_at", { ascending: false, nullsFirst: false })
-    .limit(1000);
+    .lte("finished_at", toIso);
+
+  // Alle Treffer im Zeitraum seitenweise laden (statt hartem .limit(1000), das die
+  // ältesten Zeilen in weiten Zeiträumen unsichtbar machte). Sicherheits-Obergrenze
+  // nur gegen Extremfälle; wird sie erreicht, warnt die UI sichtbar.
+  const PAGE = 1000;
+  const MAX_ROWS = 5000;
+  const target = Math.min(totalInRange ?? 0, MAX_ROWS);
+  const rows: Array<Record<string, unknown>> = [];
+  for (let offset = 0; offset < target; offset += PAGE) {
+    const { data: batch } = await supabase
+      .from("pack_sessions")
+      .select(
+        "id, order_name, shopify_order_id, status, started_at, finished_at, fulfilled_at, expected_items, notes, profiles:packed_by(display_name, username)",
+      )
+      .in("status", ["verified", "shipped"])
+      .gte("finished_at", fromIso)
+      .lte("finished_at", toIso)
+      .order("finished_at", { ascending: false, nullsFirst: false })
+      .order("id", { ascending: false }) // stabiler Tiebreaker für die Seitenpaginierung
+      .range(offset, offset + PAGE - 1);
+    if (!batch || batch.length === 0) break;
+    rows.push(...(batch as Array<Record<string, unknown>>));
+    if (batch.length < PAGE) break;
+  }
+  const capped = (totalInRange ?? 0) > rows.length;
+
+  // Große .in()-Listen (tausende IDs) würden PostgREST sprengen → in Blöcken laden.
+  async function chunkedIn<T>(
+    table: string,
+    column: string,
+    select: string,
+    values: string[],
+    chunk = 200,
+  ): Promise<T[]> {
+    const out: T[] = [];
+    for (let i = 0; i < values.length; i += chunk) {
+      const slice = values.slice(i, i + chunk);
+      if (slice.length === 0) continue;
+      const { data } = await supabase.from(table).select(select).in(column, slice);
+      if (data) out.push(...(data as T[]));
+    }
+    return out;
+  }
 
   // Foto-Counts pro Session laden
-  const sessionIds = (rows ?? []).map((r) => r.id);
-  const { data: photoRows } = await supabase
-    .from("pack_photos")
-    .select("session_id")
-    .in("session_id", sessionIds.length > 0 ? sessionIds : [""]);
+  const sessionIds = rows.map((r) => r.id as string);
+  const photoRows = await chunkedIn<{ session_id: string }>(
+    "pack_photos",
+    "session_id",
+    "session_id",
+    sessionIds,
+  );
   const photoCounts = new Map<string, number>();
-  for (const p of photoRows ?? []) {
+  for (const p of photoRows) {
     photoCounts.set(p.session_id, (photoCounts.get(p.session_id) ?? 0) + 1);
   }
 
   // Lieferschein-Druck-Status pro Order laden
-  const archiveOrderNames = (rows ?? []).map((r) => r.order_name);
-  const { data: printedSlips } = await supabase
-    .from("v_printed_slips_latest")
-    .select("order_name, printed_at, printed_by_name")
-    .in("order_name", archiveOrderNames.length > 0 ? archiveOrderNames : [""]);
+  const archiveOrderNames = rows.map((r) => r.order_name as string);
+  const printedSlips = await chunkedIn<{ order_name: string; printed_at: string; printed_by_name: string | null }>(
+    "v_printed_slips_latest",
+    "order_name",
+    "order_name, printed_at, printed_by_name",
+    archiveOrderNames,
+  );
   const slipMap = new Map<string, { printedAt: string; printedBy: string | null }>();
   for (const p of printedSlips ?? []) {
     slipMap.set(p.order_name, { printedAt: p.printed_at, printedBy: p.printed_by_name });
   }
 
-  const sessions: ArchivedSession[] = (rows ?? []).map((r) => {
+  const sessions: ArchivedSession[] = rows.map((r) => {
     const profileRel = (r as { profiles?: { display_name?: string | null; username?: string | null } | null }).profiles;
+    const orderName = r.order_name as string;
+    const id = r.id as string;
     const items = Array.isArray(r.expected_items) ? r.expected_items.length : 0;
-    const slip = slipMap.get(r.order_name);
+    const slip = slipMap.get(orderName);
     return {
-      id: r.id,
-      orderName: r.order_name,
-      orderNumberClean: r.order_name.replace(/^#/, ""),
-      shopifyOrderId: r.shopify_order_id,
-      status: r.status,
-      startedAt: r.started_at,
-      finishedAt: r.finished_at,
-      fulfilledAt: r.fulfilled_at,
+      id,
+      orderName,
+      orderNumberClean: orderName.replace(/^#/, ""),
+      shopifyOrderId: (r.shopify_order_id as number | null) ?? null,
+      status: r.status as string,
+      startedAt: (r.started_at as string | null) ?? null,
+      finishedAt: (r.finished_at as string | null) ?? null,
+      fulfilledAt: (r.fulfilled_at as string | null) ?? null,
       packedByName: profileRel?.display_name || profileRel?.username || null,
-      notes: r.notes,
+      notes: (r.notes as string | null) ?? null,
       itemCount: items,
-      photoCount: photoCounts.get(r.id) ?? 0,
+      photoCount: photoCounts.get(id) ?? 0,
       slipPrintedAt: slip?.printedAt ?? null,
       slipPrintedBy: slip?.printedBy ?? null,
     };
@@ -114,7 +161,15 @@ export default async function ArchivePage({
           {t(locale, "shipping.archive_subtitle")}
         </p>
       </header>
-      <ArchiveList sessions={sessions} locale={locale} from={from} to={to} />
+      <ArchiveList
+        sessions={sessions}
+        locale={locale}
+        from={from}
+        to={to}
+        totalInRange={totalInRange ?? sessions.length}
+        capped={capped}
+        maxRows={MAX_ROWS}
+      />
     </div>
   );
 }
