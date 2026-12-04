@@ -16,7 +16,7 @@ export interface MitarbeiterOption {
 export interface EintragEdit {
   id: string;
   employeeId: string;
-  artId: string | null;
+  artIds: string[];
   artName: string;
   bereich: Bereich;
   betrag: number;
@@ -63,7 +63,7 @@ function EinnahmeDialog({
   onClose,
 }: DialogProps & { eintrag: EintragEdit | null; modus: Modus; onClose: () => void }) {
   const [employeeId, setEmployeeId] = useState(eintrag?.employeeId ?? "");
-  const [artId, setArtId] = useState(eintrag?.artId ?? "");
+  const [artIds, setArtIds] = useState<string[]>(eintrag?.artIds ?? []);
   const [betrag, setBetrag] = useState(eintrag ? eintrag.betrag.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "");
   const [zeitpunkt, setZeitpunkt] = useState(eintrag?.zeitpunkt ?? berlinLokal(new Date()));
   const [notiz, setNotiz] = useState(eintrag?.notiz ?? "");
@@ -73,17 +73,25 @@ function EinnahmeDialog({
 
   // Inaktive nur zeigen, wenn der Eintrag sie schon verwendet
   const maOptionen = mitarbeiter.filter((m) => m.active || m.id === eintrag?.employeeId);
-  const artOptionen = arten.filter((a) => a.aktiv || a.id === eintrag?.artId);
+  const artOptionen = arten.filter((a) => a.aktiv || artIds.includes(a.id) || eintrag?.artIds.includes(a.id));
   // Neu: nur die Arten des gewählten Typs; beim Bearbeiten alle (falls falsch zugeordnet)
   const bereiche: Bereich[] = eintrag ? ALLE_BEREICHE : modus === "ausgabe" ? ["ausgabe"] : EINNAHME_BEREICHE;
   const ausgabe = modus === "ausgabe";
-  // Art des Eintrags existiert nicht mehr in der Liste → Schnappschuss als eigene Option behalten
-  const artFehlt = eintrag && !artOptionen.some((a) => a.id === eintrag.artId);
+  const gewaehlt = artOptionen.filter((a) => artIds.includes(a.id));
+
+  // Mehrere Arten (z.B. Färben + Hochsetzen) teilen sich einen Betrag — nur innerhalb eines Bereichs
+  function artTippen(id: string, bereich: Bereich) {
+    setArtIds((ids) => {
+      if (ids.includes(id)) return ids.filter((x) => x !== id);
+      const andererBereich = arten.some((a) => ids.includes(a.id) && a.bereich !== bereich);
+      return andererBereich ? [id] : [...ids, id];
+    });
+  }
 
   function speichern() {
     setFehler(null);
     start(async () => {
-      const r = await einnahmeAdminSpeichern({ id: eintrag?.id, employeeId, artId, betrag, zeitpunkt, notiz });
+      const r = await einnahmeAdminSpeichern({ id: eintrag?.id, employeeId, artIds, betrag, zeitpunkt, notiz });
       if (!r.ok) return setFehler(r.error);
       router.refresh();
       onClose();
@@ -111,22 +119,40 @@ function EinnahmeDialog({
               ))}
             </select>
           </label>
+          <div className={`${label} sm:col-span-2`}>
+            Art <span className="normal-case tracking-normal font-normal text-neutral-400">· mehrere möglich, ein Gesamtbetrag</span>
+            <div className="mt-1 space-y-2">
+              {bereiche.map((b) => {
+                const liste = artOptionen.filter((a) => a.bereich === b);
+                if (liste.length === 0) return null;
+                return (
+                  <div key={b}>
+                    <div className="text-[10px] text-neutral-400 mb-1">{b === "ausgabe" ? "Ausgabe (Geld raus)" : `Einnahme ${BEREICH_LABEL[b]}`}</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {liste.map((a) => {
+                        const an = artIds.includes(a.id);
+                        const farbe = b === "verkauf" ? "bg-sky-600 border-sky-600" : b === "salon" ? "bg-violet-600 border-violet-600" : "bg-rose-600 border-rose-600";
+                        return (
+                          <button
+                            key={a.id}
+                            type="button"
+                            onClick={() => artTippen(a.id, b)}
+                            className={`rounded-full border px-3 py-1 text-xs font-medium normal-case tracking-normal transition ${an ? `${farbe} text-white` : "border-neutral-300 text-neutral-700 hover:border-neutral-500"}`}
+                          >
+                            {an && "✓ "}
+                            {a.name}
+                            {a.aktiv ? "" : " (deaktiviert)"}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
           <label className={label}>
-            Art
-            <select value={artId} onChange={(e) => setArtId(e.target.value)} className={feld}>
-              <option value="">— auswählen —</option>
-              {artFehlt && <option value={eintrag.artId ?? ""}>{eintrag.artName} ({BEREICH_LABEL[eintrag.bereich]}, bisher)</option>}
-              {bereiche.map((b) => (
-                <optgroup key={b} label={b === "ausgabe" ? "Ausgabe (Geld raus)" : `Einnahme ${BEREICH_LABEL[b]}`}>
-                  {artOptionen.filter((a) => a.bereich === b).map((a) => (
-                    <option key={a.id} value={a.id}>{a.name}{a.aktiv ? "" : " (deaktiviert)"}</option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-          </label>
-          <label className={label}>
-            Betrag (€)
+            {gewaehlt.length > 1 ? "Gesamtbetrag (€)" : "Betrag (€)"}
             <input value={betrag} onChange={(e) => setBetrag(e.target.value.replace(/[^\d.,]/g, ""))} inputMode="decimal" placeholder="0,00" className={`${feld} tabular-nums`} />
           </label>
           <label className={label}>
@@ -141,7 +167,7 @@ function EinnahmeDialog({
         {fehler && <div className="text-sm text-rose-600">{fehler}</div>}
         <div className="flex justify-end gap-2">
           <button onClick={onClose} className="rounded-lg px-4 py-2 text-sm text-neutral-600 hover:bg-neutral-100">Abbrechen</button>
-          <button onClick={speichern} disabled={pending || !employeeId || artId === ""} className={`flex items-center gap-2 text-white font-medium rounded-lg px-4 py-2 text-sm disabled:opacity-50 ${ausgabe ? "bg-rose-600 hover:bg-rose-700" : "bg-emerald-600 hover:bg-emerald-700"}`}>
+          <button onClick={speichern} disabled={pending || !employeeId || artIds.length === 0} className={`flex items-center gap-2 text-white font-medium rounded-lg px-4 py-2 text-sm disabled:opacity-50 ${ausgabe ? "bg-rose-600 hover:bg-rose-700" : "bg-emerald-600 hover:bg-emerald-700"}`}>
             <Save size={14} /> {pending ? "Speichere …" : "Speichern"}
           </button>
         </div>

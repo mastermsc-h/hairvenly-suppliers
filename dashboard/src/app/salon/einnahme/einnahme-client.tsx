@@ -97,7 +97,8 @@ function Formular({
 }) {
   const [modus, setModus] = useState<"einnahme" | "ausgabe">("einnahme");
   const [fuerId, setFuerId] = useState<string | null>(null);
-  const [artId, setArtId] = useState<string | null>(null);
+  // Mehrere Arten möglich (z.B. Färben + Hochsetzen), aber nur aus einem Bereich
+  const [artIds, setArtIds] = useState<string[]>([]);
   const [betrag, setBetrag] = useState("");
   const [zeitpunkt, setZeitpunkt] = useState(() => berlinLokal(new Date()));
   const [zeitGeaendert, setZeitGeaendert] = useState(false);
@@ -123,7 +124,18 @@ function Formular({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zeitGeaendert]);
 
-  const art = sitzung.arten.find((a) => a.id === artId) ?? null;
+  const gewaehlt = sitzung.arten.filter((a) => artIds.includes(a.id));
+  const artName = gewaehlt.map((a) => a.name).join(" + ");
+
+  function artTippen(id: string, bereich: Bereich) {
+    aktiv();
+    setArtIds((ids) => {
+      if (ids.includes(id)) return ids.filter((x) => x !== id);
+      // Anderer Bereich (z.B. erst Verkauf, dann Salon) → neu beginnen statt mischen
+      const andererBereich = sitzung.arten.some((a) => ids.includes(a.id) && a.bereich !== bereich);
+      return andererBereich ? [id] : [...ids, id];
+    });
+  }
   const fuer = sitzung.alle.find((m) => m.id === fuerId) ?? null;
   const ausgabe = modus === "ausgabe";
   const gruppen: Bereich[] = ausgabe ? ["ausgabe"] : EINNAHME_BEREICHE;
@@ -134,7 +146,7 @@ function Formular({
   function wechsle(m: "einnahme" | "ausgabe") {
     aktiv();
     setModus(m);
-    setArtId(null);
+    setArtIds([]);
     setFehler(null);
   }
 
@@ -143,14 +155,14 @@ function Formular({
     setFehler(null);
     setGespeichert(null);
     if (!fuerId) return setFehler(ausgabe ? "Bitte auswählen, wer das Geld ausgegeben hat" : "Bitte auswählen, wer die Einnahme gemacht hat");
-    if (!artId) return setFehler("Bitte eine Art auswählen");
+    if (artIds.length === 0) return setFehler("Bitte mindestens eine Art auswählen");
     start(async () => {
-      const r = await einnahmeErfassen({ pin, fuerId, artId, betrag, zeitpunkt, notiz });
+      const r = await einnahmeErfassen({ pin, fuerId, artIds, betrag, zeitpunkt, notiz });
       if (!r.ok) return setFehler(r.error);
       onHeute(r.heute);
-      setGespeichert(`${ausgabe ? "Ausgabe" : "Einnahme"} ${betrag.trim()} € · ${art?.name ?? ""} · ${fuer?.name ?? ""}`);
+      setGespeichert(`${ausgabe ? "Ausgabe" : "Einnahme"} ${betrag.trim()} € · ${artName} · ${fuer?.name ?? ""}`);
       setFuerId(null);
-      setArtId(null);
+      setArtIds([]);
       setBetrag("");
       setNotiz("");
       setZeitGeaendert(false);
@@ -226,21 +238,21 @@ function Formular({
           if (arten.length === 0) return null;
           return (
             <div key={g}>
-              <div className="text-xs uppercase tracking-widest text-neutral-500 mb-2">{BEREICH_LABEL[g]}</div>
+              <div className="text-xs uppercase tracking-widest text-neutral-500 mb-2">
+                {BEREICH_LABEL[g]} <span className="normal-case tracking-normal text-neutral-600">· mehrere möglich</span>
+              </div>
               <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
                 {arten.map((a) => (
                   <button
                     key={a.id}
-                    onClick={() => {
-                      aktiv();
-                      setArtId(a.id);
-                    }}
-                    className={`rounded-xl px-3 py-4 text-left font-semibold transition active:scale-95 ${
-                      artId === a.id
+                    onClick={() => artTippen(a.id, g)}
+                    className={`relative rounded-xl px-3 py-4 text-left font-semibold transition active:scale-95 ${
+                      artIds.includes(a.id)
                         ? g === "verkauf" ? "bg-sky-600 ring-2 ring-white" : g === "salon" ? "bg-violet-600 ring-2 ring-white" : "bg-rose-600 ring-2 ring-white"
                         : "bg-neutral-800 hover:bg-neutral-700"
                     }`}
                   >
+                    {artIds.includes(a.id) && <Check size={18} className="absolute right-2 top-2" />}
                     {a.name}
                   </button>
                 ))}
@@ -251,7 +263,9 @@ function Formular({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <label className="block">
-            <span className="text-xs uppercase tracking-widest text-neutral-500">Betrag (€)</span>
+            <span className="text-xs uppercase tracking-widest text-neutral-500">
+              {gewaehlt.length > 1 ? `Gesamtbetrag (€) für ${artName}` : "Betrag (€)"}
+            </span>
             <input
               value={betrag}
               onChange={(e) => setBetrag(e.target.value.replace(/[^\d.,]/g, ""))}

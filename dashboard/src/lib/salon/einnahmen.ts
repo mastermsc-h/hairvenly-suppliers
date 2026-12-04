@@ -82,6 +82,27 @@ export function parseBetrag(text: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/**
+ * Mehrere Arten zu einem Eintrag zusammenfassen (z.B. Färben + Hochsetzen für zusammen 500 €).
+ * Alle gewählten Arten müssen zum selben Bereich gehören — Verkauf und Salon bzw. Einnahme und
+ * Ausgabe würden sonst in den Summen falsch zugeordnet. Reihenfolge wie am iPad (sortierung).
+ */
+export function kombiniereArten(
+  arten: Pick<EinnahmeArt, "id" | "name" | "bereich" | "sortierung">[],
+  ids: string[],
+): { ok: true; ids: string[]; name: string; bereich: Bereich } | { ok: false; error: string } {
+  const gewaehlt = [...new Set(ids)].map((id) => arten.find((a) => a.id === id));
+  if (gewaehlt.length === 0) return { ok: false, error: "Bitte eine Art auswählen" };
+  if (gewaehlt.some((a) => !a)) return { ok: false, error: "Eine gewählte Art gibt es nicht mehr — bitte neu auswählen" };
+  const liste = (gewaehlt as Pick<EinnahmeArt, "id" | "name" | "bereich" | "sortierung">[]).sort(
+    (a, b) => a.sortierung - b.sortierung || a.name.localeCompare(b.name),
+  );
+  if (new Set(liste.map((a) => a.bereich)).size > 1) {
+    return { ok: false, error: "Verkauf, Salon und Ausgaben bitte als getrennte Einträge erfassen" };
+  }
+  return { ok: true, ids: liste.map((a) => a.id), name: liste.map((a) => a.name).join(" + "), bereich: liste[0].bereich };
+}
+
 /** Prüft eine Eingabe (Gerät oder Admin); gibt die Fehlermeldung zurück oder null. */
 export function pruefeEinnahme(
   e: { betrag: number | null; zeitpunktIso: string | null; notiz: string | null },

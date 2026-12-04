@@ -12,6 +12,7 @@ import {
   berlinDatum,
   berlinLokalZuIso,
   darfMitarbeiterStornieren,
+  kombiniereArten,
   parseBetrag,
   pruefeEinnahme,
   type Bereich,
@@ -148,7 +149,10 @@ export async function einnahmeErfassen(input: {
   pin: string;
   /** Mitarbeiter, der die Einnahme gemacht hat */
   fuerId: string;
-  artId: string;
+  /** Eine oder mehrere Arten (z.B. Färben + Hochsetzen) für einen gemeinsamen Betrag */
+  artIds?: string[];
+  /** Alt (Geräte mit noch nicht neu geladener Seite) */
+  artId?: string;
   betrag: string;
   /** Bremer Ortszeit "YYYY-MM-DDTHH:mm" */
   zeitpunkt: string;
@@ -162,14 +166,15 @@ export async function einnahmeErfassen(input: {
   const notiz = input.notiz.trim() || null;
   const fehler = pruefeEinnahme({ betrag, zeitpunktIso, notiz }, new Date());
   if (fehler) return { ok: false, error: fehler };
-  const { data: art } = await svc.from("salon_einnahme_arten").select("id, name, bereich").eq("id", input.artId).eq("aktiv", true).maybeSingle();
-  if (!art) return { ok: false, error: "Bitte eine Art auswählen" };
+  const art = kombiniereArten(await ladeArten(svc, true), input.artIds ?? (input.artId ? [input.artId] : []));
+  if (!art.ok) return art;
   const { data: fuer } = await svc.from("salon_employees").select("id").eq("id", input.fuerId).eq("active", true).maybeSingle();
   if (!fuer) return { ok: false, error: "Bitte auswählen, wer die Einnahme gemacht hat" };
   const { error } = await svc.from("salon_einnahmen").insert({
     employee_id: fuer.id,
     erfasst_durch: r.ma.id,
-    art_id: art.id,
+    art_id: art.ids[0],
+    art_ids: art.ids,
     art_name: art.name,
     bereich: art.bereich,
     betrag,
@@ -222,7 +227,7 @@ export async function einnahmeStornoAdmin(id: string, storniert: boolean): Promi
 export async function einnahmeAdminSpeichern(input: {
   id?: string;
   employeeId: string;
-  artId: string;
+  artIds: string[];
   betrag: string;
   /** Bremer Ortszeit "YYYY-MM-DDTHH:mm" */
   zeitpunkt: string;
@@ -239,32 +244,35 @@ export async function einnahmeAdminSpeichern(input: {
   if (!ma) return { ok: false, error: "Bitte einen Mitarbeiter auswählen" };
 
   let alt: {
-    employee_id: string; art_id: string | null; art_name: string; bereich: string; betrag: number;
+    employee_id: string; art_id: string | null; art_ids: string[] | null; art_name: string; bereich: string; betrag: number;
     zeitpunkt: string; notiz: string | null; original: unknown; erfasst_von: string;
   } | null = null;
   if (input.id) {
     const { data } = await svc
       .from("salon_einnahmen")
-      .select("employee_id, art_id, art_name, bereich, betrag, zeitpunkt, notiz, original, erfasst_von")
+      .select("employee_id, art_id, art_ids, art_name, bereich, betrag, zeitpunkt, notiz, original, erfasst_von")
       .eq("id", input.id)
       .maybeSingle();
     if (!data) return { ok: false, error: "Eintrag nicht gefunden" };
     alt = data;
   }
 
-  // Unveränderte Art behält ihren Schnappschuss (auch wenn die Art inzwischen umbenannt/deaktiviert ist)
-  let art: { id: string | null; name: string; bereich: string };
-  if (alt && input.artId === (alt.art_id ?? "")) {
-    art = { id: alt.art_id, name: alt.art_name, bereich: alt.bereich };
+  // Unveränderte Arten behalten ihren Schnappschuss (auch wenn eine Art inzwischen umbenannt/deaktiviert ist)
+  const altIds = alt ? (alt.art_ids ?? (alt.art_id ? [alt.art_id] : [])) : null;
+  const gleich = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+  let art: { ids: string[]; name: string; bereich: string };
+  if (alt && altIds && gleich(altIds, input.artIds)) {
+    art = { ids: altIds, name: alt.art_name, bereich: alt.bereich };
   } else {
-    const { data } = await svc.from("salon_einnahme_arten").select("id, name, bereich").eq("id", input.artId).maybeSingle();
-    if (!data) return { ok: false, error: "Bitte eine Art auswählen" };
-    art = data;
+    const k = kombiniereArten(await ladeArten(svc, false), input.artIds);
+    if (!k.ok) return k;
+    art = k;
   }
 
   const werte = {
     employee_id: input.employeeId,
-    art_id: art.id,
+    art_id: art.ids[0] ?? null,
+    art_ids: art.ids,
     art_name: art.name,
     bereich: art.bereich,
     betrag,

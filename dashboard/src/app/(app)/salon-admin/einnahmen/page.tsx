@@ -46,14 +46,14 @@ export default async function EinnahmenPage({ searchParams }: { searchParams: Pr
   type Row = {
     id: string; employee_id: string; art_name: string; bereich: Bereich; betrag: number; zeitpunkt: string;
     notiz: string | null; storniert_am: string | null; storniert_von: "mitarbeiter" | "admin" | null;
-    art_id: string | null; erfasst_von: "mitarbeiter" | "admin"; geaendert_am: string | null; erfasst_durch: string | null;
+    art_id: string | null; art_ids: string[] | null; erfasst_von: "mitarbeiter" | "admin"; geaendert_am: string | null; erfasst_durch: string | null;
     original: { betrag: number; art_name: string; zeitpunkt: string; notiz: string | null } | null;
   };
   const rows: Row[] = [];
   for (let ab = 0; ; ab += 1000) {
     let q = svc
       .from("salon_einnahmen")
-      .select("id, employee_id, art_name, bereich, betrag, zeitpunkt, notiz, storniert_am, storniert_von, art_id, erfasst_von, geaendert_am, original, erfasst_durch")
+      .select("id, employee_id, art_name, bereich, betrag, zeitpunkt, notiz, storniert_am, storniert_von, art_id, art_ids, erfasst_von, geaendert_am, original, erfasst_durch")
       .gte("zeitpunkt", vonIso)
       .lt("zeitpunkt", bisIso)
       .order("zeitpunkt", { ascending: false })
@@ -364,7 +364,7 @@ export default async function EinnahmenPage({ searchParams }: { searchParams: Pr
                           eintrag={{
                             id: z.id,
                             employeeId: z.employeeId,
-                            artId: rowById.get(z.id)!.art_id,
+                            artIds: rowById.get(z.id)!.art_ids ?? (rowById.get(z.id)!.art_id ? [rowById.get(z.id)!.art_id!] : []),
                             artName: z.artName,
                             bereich: z.bereich,
                             betrag: z.betrag,

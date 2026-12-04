@@ -59,6 +59,21 @@ check("Fremder Eintrag", E.darfMitarbeiterStornieren({ employeeId: "b", stornier
 check("Von gestern", E.darfMitarbeiterStornieren({ employeeId: "a", storniertAm: null, erfasstAm: "2026-11-04T08:00:00Z" }, "a", jetzt), false);
 check("Schon storniert", E.darfMitarbeiterStornieren({ employeeId: "a", storniertAm: "2026-11-05T09:00:00Z", erfasstAm: "2026-11-05T08:00:00Z" }, "a", jetzt), false);
 
+// Mehrere Arten
+const A = [
+  { id: "f", name: "Färben", bereich: "salon", sortierung: 140 },
+  { id: "h", name: "Hochsetzen", bereich: "salon", sortierung: 120 },
+  { id: "w", name: "Extensions (Ware)", bereich: "verkauf", sortierung: 10 },
+  { id: "g", name: "Getränke", bereich: "ausgabe", sortierung: 220 },
+];
+check("Zwei Salon-Arten → sortiert, ein Name", E.kombiniereArten(A, ["f", "h"]), { ok: true, ids: ["h", "f"], name: "Hochsetzen + Färben", bereich: "salon" });
+check("Eine Art", E.kombiniereArten(A, ["w"]), { ok: true, ids: ["w"], name: "Extensions (Ware)", bereich: "verkauf" });
+check("Doppelt gewählt zählt einmal", E.kombiniereArten(A, ["h", "h"]).name, "Hochsetzen");
+check("Verkauf + Salon gemischt → Fehler", E.kombiniereArten(A, ["w", "h"]).ok, false);
+check("Einnahme + Ausgabe gemischt → Fehler", E.kombiniereArten(A, ["g", "h"]).ok, false);
+check("Keine Art → Fehler", E.kombiniereArten(A, []).ok, false);
+check("Unbekannte Art → Fehler", E.kombiniereArten(A, ["x"]).ok, false);
+
 // Summen
 const z = (o) => ({ id: "x", employeeId: "a", employeeName: "Dana", artName: "Hochsetzen", bereich: "salon", betrag: 100, zeitpunkt: "2026-11-05T10:00:00Z", notiz: null, storniertAm: null, storniertVon: null, ...o });
 const s = E.summiere([
