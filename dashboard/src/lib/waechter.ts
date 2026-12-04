@@ -29,6 +29,8 @@ export interface WaechterStand {
   zahlungen?: ZahlungsWarnung[];
   konto?: Auffaelligkeit[];
   punkte?: Array<{ titel: string; text: string; stufe: "rot" | "gelb" }>;
+  /** Kurze Zeilen für die Bubble (Bezeichnung + Wert), max. 3. */
+  zeilen: Array<{ label: string; wert: string; stufe: "rot" | "gelb" | "gruen" | "info" }>;
 }
 
 const eur = (n: number) => `${Math.round(n).toLocaleString("de-DE")} €`;
@@ -40,27 +42,45 @@ async function einer(id: WaechterId): Promise<WaechterStand> {
     case "ust": {
       const st = await ladeUstWarnungen(sb);
       const geld = st.offen.filter((w) => w.art !== "naechste_va");
+      const summe = (art: string) => st.offen.filter((w) => w.art === art).reduce((s, w) => s + w.betrag, 0);
+      const zeilen: WaechterStand["zeilen"] = [];
+      if (st.offen.some((w) => w.art === "salon_fehlt")) zeilen.push({ label: "Nicht gemeldet", wert: eur(summe("salon_fehlt")), stufe: "rot" });
+      if (st.offen.some((w) => w.art === "eust_fehlt")) zeilen.push({ label: "Geld zurück", wert: eur(-summe("eust_fehlt")), stufe: "gruen" });
+      if (st.offen.some((w) => w.art === "nachmeldung")) zeilen.push({ label: "Nachmeldung", wert: eur(summe("nachmeldung")), stufe: "rot" });
+      const va = st.offen.find((w) => w.art === "naechste_va");
+      if (va && zeilen.length < 3) zeilen.push({ label: "Nächste Meldung", wert: va.faellig ? tm(va.faellig) : "bald", stufe: "info" });
       return {
-        id, ust: st, anzahl: geld.length,
+        id, ust: st, anzahl: geld.length, zeilen,
         stufe: geld.length ? "rot" : st.offen.length ? "gelb" : "ok",
         kurz: geld.length ? `${geld.length} Fehler · netto ${eur(st.netto)}` : st.offen.length ? "Nächste Meldung beachten" : "Alles gemeldet",
       };
     }
     case "zahlungen": {
       const r = await ladeZahlungsWarnungen(sb);
-      return { id, zahlungen: r.offen, anzahl: r.offen.length, stufe: r.offen.length ? "rot" : "ok", kurz: r.offen.length ? `${r.offen.length} verdächtig` : "Alle passen" };
+      const usd = (n: number | null) => (n == null ? "?" : `${Math.round(n).toLocaleString("de-DE")} $`);
+      return {
+        id, zahlungen: r.offen, anzahl: r.offen.length, stufe: r.offen.length ? "rot" : "ok", kurz: r.offen.length ? `${r.offen.length} verdächtig` : "Alle passen",
+        zeilen: r.offen.slice(0, 3).map((w) => ({ label: `${w.lieferant} ${tm(w.datum)}`, wert: usd(w.usd), stufe: "rot" as const })),
+      };
     }
     case "konto": {
       const r = await ladeBankAuffaelligkeiten(sb);
       const rot = r.offen.filter((a) => a.stufe === "rot").length;
-      return { id, konto: r.offen, anzahl: r.offen.length, stufe: rot ? "rot" : r.offen.length ? "gelb" : "ok", kurz: r.offen.length ? `${r.offen.length} auffällig` : "Unauffällig" };
+      return {
+        id, konto: r.offen, anzahl: r.offen.length, stufe: rot ? "rot" : r.offen.length ? "gelb" : "ok", kurz: r.offen.length ? `${r.offen.length} auffällig` : "Unauffällig",
+        zeilen: r.offen.slice(0, 3).map((a) => ({ label: a.titel.length > 26 ? `${a.titel.slice(0, 25)}…` : a.titel, wert: a.betrag != null ? eur(Math.abs(a.betrag)) : "", stufe: a.stufe })),
+      };
     }
     case "liquiditaet": {
       const l = await ladeLiquiditaet();
       const stufe: WaechterStufe = l.ampel === "alarm" ? "rot" : l.ampel === "warn" ? "gelb" : "ok";
       return {
         id, stufe, anzahl: stufe === "ok" ? 0 : 1,
-        kurz: `Tiefpunkt ${eur(l.tiefpunkt.saldo)} am ${tm(l.tiefpunkt.datum)}`,
+        kurz: stufe === "ok" ? "Puffer hält" : "Unter dem Puffer",
+        zeilen: [
+          { label: `Tiefpunkt ${tm(l.tiefpunkt.datum)}`, wert: eur(l.tiefpunkt.saldo), stufe: stufe === "rot" ? "rot" : stufe === "gelb" ? "gelb" : "info" },
+          { label: "Konto heute", wert: eur(l.start), stufe: "info" },
+        ],
         punkte: stufe === "ok" ? [] : [{ stufe: stufe === "rot" ? "rot" : "gelb", titel: stufe === "rot" ? "Konto rutscht ins Minus" : "Unter dem Puffer", text: `Laut Vorschau Tiefpunkt ${eur(l.tiefpunkt.saldo)} am ${tm(l.tiefpunkt.datum)} (Puffer ${eur(l.puffer)}).` }],
       };
     }
@@ -71,6 +91,7 @@ async function einer(id: WaechterId): Promise<WaechterStand> {
       return {
         id, anzahl: p.length, stufe: p.length ? "rot" : "ok",
         kurz: p.length ? `${p.length} überfällig · ${eur(p.reduce((s, x) => s + Number(x.soll_betrag), 0))}` : "Nichts überfällig",
+        zeilen: p.slice(0, 3).map((x) => ({ label: `${x.art.replace(/_.*/, "").toUpperCase()} ${x.zeitraum}`, wert: eur(Number(x.soll_betrag)), stufe: "rot" as const })),
         punkte: p.map((x) => ({ stufe: "rot" as const, titel: `${x.art.replace(/_/g, " ").toUpperCase()} ${x.zeitraum}`, text: `${eur(Number(x.soll_betrag))} – fällig seit ${tm(String(x.faellig_am))}` })),
       };
     }
@@ -81,7 +102,7 @@ async function einer(id: WaechterId): Promise<WaechterStand> {
 export async function ladeWaechter(): Promise<WaechterStand[]> {
   return Promise.all(WAECHTER_KATALOG.map((w) => einer(w.id).catch((e): WaechterStand => {
     console.warn(`[waechter] ${w.id}:`, e instanceof Error ? e.message : e);
-    return { id: w.id, stufe: "fehler", anzahl: 0, kurz: "Nicht erreichbar" };
+    return { id: w.id, stufe: "fehler", anzahl: 0, kurz: "Nicht erreichbar", zeilen: [] };
   })));
 }
 

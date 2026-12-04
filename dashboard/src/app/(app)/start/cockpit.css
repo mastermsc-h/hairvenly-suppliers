@@ -1522,11 +1522,11 @@ details.sk-jahr[open] > summary { padding-bottom: 6px; border-bottom: 1px dashed
 .ck-panel[data-w="waechter"] { --w: #6d4cff; background: transparent; border-color: transparent; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
 .fw { position: relative; width: 100%; height: 100%; min-height: 260px; overflow: hidden; }
 .fw-svg { position: absolute; inset: 0; pointer-events: none; }
-.fw-glied-a, .fw-glied-b, .fw-strom { fill: none; stroke-linecap: round; }
-.fw-glied-a { stroke: #b9b3cf; stroke-width: 7; stroke-dasharray: 11 7; }
-.fw-glied-b { stroke: #f4f2fa; stroke-width: 3; stroke-dasharray: 11 7; stroke-dashoffset: 9; }
-.fw-strom { stroke-width: 3; stroke-dasharray: 4 14; opacity: 0.9; filter: drop-shadow(0 0 4px currentColor); animation: fw-strom 1.4s linear infinite; }
-@keyframes fw-strom { to { stroke-dashoffset: -36; } }
+.fw-linie { fill: none; stroke-width: 1.5; opacity: 0.35; }
+.fw-punkte-fluss { fill: none; stroke-width: 4; stroke-linecap: round; stroke-dasharray: 0.1 14; animation: fw-fluss 1.6s linear infinite; opacity: 0.9; }
+.fw-kette[data-stufe="ok"] .fw-punkte-fluss { animation-duration: 3.2s; opacity: 0.55; }
+.fw-kette[data-stufe="fehler"] .fw-punkte-fluss { animation: none; opacity: 0.35; }
+@keyframes fw-fluss { to { stroke-dashoffset: 28.2; } }
 .fw-kette { transition: opacity 0.5s, transform 0.6s cubic-bezier(.3,1.4,.5,1); transform-box: fill-box; transform-origin: center; }
 .fw-kette[data-reisst="true"] { opacity: 0; transform: scale(1.08) rotate(6deg); }
 .fw-schere {
@@ -1623,26 +1623,69 @@ details.sk-jahr[open] > summary { padding-bottom: 6px; border-bottom: 1px dashed
 .ck-knopf-hervor { background: #1f1b3a !important; color: #fff !important; border-color: #1f1b3a !important; }
 
 /* ── Liquid Glass (Stärke --ck-lg 0–1 aus „Darstellung“) ───────────────────
-   Starke Unschärfe + mehr Sättigung dahinter, helle Lichtkante oben/links, spiegelnder Glanz,
-   weicher Schatten. Gilt für normale Fenster; Sonderfenster (Umsatz, Gewitter, Business-Fenster,
-   Stempelkarte, Mindmap, freie Figuren) behalten ihr eigenes Aussehen. */
-.ck[data-liquid="true"] .ck-panel:not([data-w="hi"]):not([data-w="umsatz"]):not([data-w="sturm"]):not([data-w="newsletter"]):not([data-w="gewerbe"]):not([data-w="team"]):not([data-w="waechter"]):not([data-frei="true"]):not([data-zu="true"]) {
-  backdrop-filter: blur(calc(6px + 22px * var(--ck-lg))) saturate(calc(100% + 90% * var(--ck-lg))) brightness(calc(1 + 0.06 * var(--ck-lg)));
-  -webkit-backdrop-filter: blur(calc(6px + 22px * var(--ck-lg))) saturate(calc(100% + 90% * var(--ck-lg))) brightness(calc(1 + 0.06 * var(--ck-lg)));
-  border: 1px solid rgba(255, 255, 255, calc(0.35 + 0.5 * var(--ck-lg)));
-  box-shadow:
-    inset 0 1.5px 0.5px rgba(255, 255, 255, calc(0.95 * var(--ck-lg))),
-    inset 0 -1px 1px rgba(255, 255, 255, calc(0.35 * var(--ck-lg))),
-    inset 1px 0 1px rgba(255, 255, 255, calc(0.45 * var(--ck-lg))),
-    inset -1px 0 1px rgba(255, 255, 255, calc(0.2 * var(--ck-lg))),
-    inset 0 0 22px rgba(255, 255, 255, calc(0.18 * var(--ck-lg))),
-    0 18px 44px -18px rgba(40, 30, 90, calc(0.15 + 0.25 * var(--ck-lg)));
+   Kräftige Unschärfe + Sättigung dahinter, leuchtende Lichtkante (oben hell, unten Reflex),
+   breiter spiegelnder Glanz und weicher farbiger Schatten. Dazu farbige Lichtflecken über die ganze
+   Seite, damit das Glas etwas zum Durchscheinen hat. Sonderfenster behalten ihr Aussehen. */
+.ck[data-liquid="true"]::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: calc(0.25 + 0.75 * var(--ck-lg));
+  background:
+    radial-gradient(380px 300px at 8% 18%, rgba(255, 120, 180, 0.55), transparent 70%),
+    radial-gradient(420px 320px at 62% 8%, rgba(130, 110, 255, 0.5), transparent 70%),
+    radial-gradient(400px 320px at 95% 38%, rgba(70, 190, 255, 0.5), transparent 70%),
+    radial-gradient(420px 340px at 35% 62%, rgba(255, 200, 90, 0.45), transparent 70%),
+    radial-gradient(380px 300px at 80% 85%, rgba(80, 220, 170, 0.45), transparent 70%);
+  background-size: 100% 1000px; background-repeat: repeat-y;
 }
-/* spiegelnder Glanz: diagonaler Lichtschimmer oben links + leichte Reflexion unten rechts */
+.ck[data-liquid="true"] .ck-panel:not([data-w="hi"]):not([data-w="umsatz"]):not([data-w="sturm"]):not([data-w="newsletter"]):not([data-w="gewerbe"]):not([data-w="team"]):not([data-w="waechter"]):not([data-frei="true"]):not([data-zu="true"]) {
+  backdrop-filter: blur(calc(8px + 26px * var(--ck-lg))) saturate(calc(100% + 140% * var(--ck-lg))) brightness(calc(1 + 0.1 * var(--ck-lg)));
+  -webkit-backdrop-filter: blur(calc(8px + 26px * var(--ck-lg))) saturate(calc(100% + 140% * var(--ck-lg))) brightness(calc(1 + 0.1 * var(--ck-lg)));
+  border: 1.5px solid rgba(255, 255, 255, calc(0.4 + 0.6 * var(--ck-lg)));
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, var(--ck-lg)),
+    inset 0 -2px 2px rgba(255, 255, 255, calc(0.6 * var(--ck-lg))),
+    inset 2px 0 2px rgba(255, 255, 255, calc(0.6 * var(--ck-lg))),
+    inset -2px 0 2px rgba(255, 255, 255, calc(0.35 * var(--ck-lg))),
+    inset 0 0 40px rgba(255, 255, 255, calc(0.35 * var(--ck-lg))),
+    0 2px 6px rgba(40, 30, 90, calc(0.08 * var(--ck-lg))),
+    0 24px 50px -16px rgba(60, 40, 140, calc(0.15 + 0.35 * var(--ck-lg)));
+}
+/* spiegelnder Glanz: breiter Lichtschimmer oben links, Gegenlicht unten rechts, feiner Lichtstreif */
 .ck[data-liquid="true"] .ck-panel:not([data-w="hi"]):not([data-w="umsatz"]):not([data-w="sturm"]):not([data-w="newsletter"]):not([data-w="gewerbe"]):not([data-w="team"]):not([data-w="waechter"]):not([data-frei="true"]):not([data-zu="true"])::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 4;
   background:
-    linear-gradient(140deg, rgba(255, 255, 255, calc(0.5 * var(--ck-lg))) 0%, rgba(255, 255, 255, calc(0.12 * var(--ck-lg))) 22%, rgba(255, 255, 255, 0) 42%),
-    radial-gradient(120% 60% at 100% 110%, rgba(255, 255, 255, calc(0.22 * var(--ck-lg))), transparent 60%);
-  mix-blend-mode: soft-light;
+    linear-gradient(135deg, rgba(255, 255, 255, calc(0.75 * var(--ck-lg))) 0%, rgba(255, 255, 255, calc(0.25 * var(--ck-lg))) 18%, rgba(255, 255, 255, 0) 38%),
+    linear-gradient(315deg, rgba(255, 255, 255, calc(0.45 * var(--ck-lg))) 0%, rgba(255, 255, 255, 0) 22%),
+    linear-gradient(100deg, transparent 55%, rgba(255, 255, 255, calc(0.22 * var(--ck-lg))) 62%, transparent 68%);
+  mix-blend-mode: overlay;
 }
+
+/* Finanzwächter: Bubbles als lesbare Karten (überdecken die Linie) */
+.fw-knoten { width: 210px; padding: 10px 12px 11px; border-radius: 18px; background: rgba(255, 255, 255, 0.96); text-align: left; align-items: stretch;
+  border: 1px solid color-mix(in srgb, var(--fw-farbe) 30%, white); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fw-farbe) 14%, transparent), 0 14px 30px -18px color-mix(in srgb, var(--fw-farbe) 70%, rgba(40, 20, 90, 0.5)); gap: 4px; }
+.fw-karte-kopf { display: flex; align-items: center; gap: 8px; }
+.fw .fw-knoten-kreis { width: 30px; height: 30px; flex: none; box-shadow: none; }
+.fw .fw-knoten[data-stufe="rot"] .fw-knoten-kreis { animation: fw-knoten-puls 1.8s ease-in-out infinite; }
+.fw .fw-knoten-name { font-size: 13.5px; text-align: left; flex: 1; min-width: 0; }
+.fw-zahl { font-style: normal; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; background: var(--fw-farbe); color: #fff; font-size: 12px; font-weight: 800; display: grid; place-items: center; }
+.fw .fw-knoten-kurz { font-size: 11.5px; text-align: left; color: var(--ck-dim); }
+.fw-zeilen { display: flex; flex-direction: column; gap: 3px; margin-top: 3px; padding-top: 6px; border-top: 1px solid #f0edf8; }
+.fw-zeile { display: grid; grid-template-columns: 8px 1fr auto; gap: 6px; align-items: center; font-size: 12px; color: #3b3657; }
+.fw-zeile i { width: 7px; height: 7px; border-radius: 50%; background: #94a3b8; }
+.fw-zeile[data-stufe="rot"] i { background: #ef4444; }
+.fw-zeile[data-stufe="gelb"] i { background: #f59e0b; }
+.fw-zeile[data-stufe="gruen"] i { background: #10b981; }
+.fw-zeile b { font-variant-numeric: tabular-nums; font-weight: 750; color: #1f1b3a; }
+.fw-zeile[data-stufe="gruen"] b { color: #059669; }
+.fw-zeile[data-stufe="rot"] b { color: #dc2626; }
+.fw[data-klein="true"] .fw-knoten { width: 150px; padding: 8px 9px; }
+.fw[data-klein="true"] .fw-zeile { font-size: 11px; }
+.fw .fw-knoten:hover { transform: translate(-50%, -50%) scale(1.03); }
+.fw[data-klein="true"] .fw-knoten-kreis { width: 26px; height: 26px; }
+.fw .fw-knoten-name { white-space: normal; hyphens: manual; overflow-wrap: break-word; line-height: 1.15; }
+.fw[data-klein="true"] .fw-knoten { width: 172px; }
+.fw[data-klein="true"] .fw-knoten-name { font-size: 12.5px; }
+.fw-zeile { min-width: 0; }
+.fw-zeile > :not(i):not(b) { overflow: hidden; }
+/* „+ Wächter“ unten mittig (zwischen den Kartenspalten), Menü öffnet sich darüber */
+.fw-plus-ecke { right: auto; left: 50%; transform: translateX(-50%); bottom: 8px; display: flex; gap: 6px; }
+.fw-menue { right: auto; left: 50%; transform: translateX(-50%); }

@@ -34,12 +34,13 @@ function useGroesse<T extends HTMLElement>() {
 }
 
 /** Kette als zwei übereinanderliegende gestrichelte Linien (Glieder) + leuchtender Strom bei Alarm. */
+/** Verbindung: feine Linie + fließende Punkte in Statusfarbe (Richtung: zum Finanzwächter). */
 function Kette({ d, stufe, reisst }: { d: string; stufe: WaechterStufe; reisst: boolean }) {
+  const farbe = FARBE[stufe];
   return (
-    <g className="fw-kette" data-reisst={reisst}>
-      <path d={d} className="fw-glied-a" />
-      <path d={d} className="fw-glied-b" />
-      {(stufe === "rot" || stufe === "gelb") && <path d={d} className="fw-strom" style={{ stroke: FARBE[stufe] }} />}
+    <g className="fw-kette" data-reisst={reisst} data-stufe={stufe}>
+      <path d={d} className="fw-linie" style={{ stroke: farbe }} />
+      <path d={d} className="fw-punkte-fluss" style={{ stroke: farbe }} />
     </g>
   );
 }
@@ -126,16 +127,22 @@ export default function WaechterWidget({ staende, katalog, aktivStart, positione
   const ph = positionen.haupt;
   const cx = ph ? ph.x * w : w / 2, cy = ph ? ph.y * h : h / 2;
   // Knoten bleiben im Fenster: Abstand vom Rand ~ halbe Knotenbreite bzw. Beschriftungshöhe
-  const klein = w < 520 || h < 300;
-  const rx = Math.max(56, Math.min(w * 0.38, w / 2 - (klein ? 52 : 66)));
-  const ry = Math.max(46, Math.min(h * 0.38, h / 2 - (klein ? 44 : 54)));
+  const klein = w < 620 || h < 340;
+  // Karten (≈ 210 × 120 px, klein ≈ 150 × 90) bleiben im Fenster
+  const rx = Math.max(60, Math.min(w * 0.36, w / 2 - (klein ? 92 : 112)));
   const haupt = Math.round(Math.max(84, Math.min(128, Math.min(w, h) * 0.34)));
   const n = Math.max(aktiv.length, 1);
+  // Standard-Anordnung wie eine Mindmap: Karten abwechselnd rechts und links vom Hauptwächter,
+  // je Seite gleichmäßig übereinander (keine Karte über/unter der Mitte → nichts überdeckt sich)
   const pos = (i: number) => {
     const eigen = positionen[aktiv[i]];
     if (eigen) return { x: eigen.x * w, y: eigen.y * h };
-    const a = -Math.PI / 2 + (i * 2 * Math.PI) / n + (n === 2 ? Math.PI / 2 : 0);
-    return { x: w / 2 + rx * Math.cos(a), y: h / 2 + ry * Math.sin(a) };
+    const rechts = i % 2 === 0;
+    const proSeite = rechts ? Math.ceil(n / 2) : Math.floor(n / 2);
+    const k = Math.floor(i / 2);
+    const rand = klein ? 52 : 70;
+    const y = proSeite <= 1 ? h / 2 : rand + (k * (h - 2 * rand)) / (proSeite - 1);
+    return { x: w / 2 + (rechts ? 1 : -1) * rx, y };
   };
   const pfad = (p: { x: number; y: number }, i: number) => {
     const mx = (cx + p.x) / 2, my = (cy + p.y) / 2;
@@ -189,9 +196,19 @@ export default function WaechterWidget({ staende, katalog, aktivStart, positione
             onClick={() => { if (gezogen.current) { gezogen.current = false; return; } setOffen(offen === id ? null : id); }}
             title={`${k.info} · ziehen zum Verschieben`}
           >
-            <span className="fw-knoten-kreis"><Icon size={20} />{s && s.anzahl > 0 && <em>{s.anzahl}</em>}</span>
-            <span className="fw-knoten-name">{k.name}</span>
+            <span className="fw-karte-kopf">
+              <span className="fw-knoten-kreis"><Icon size={16} /></span>
+              <span className="fw-knoten-name">{k.name}</span>
+              {s && s.anzahl > 0 && <em className="fw-zahl">{s.anzahl}</em>}
+            </span>
             <span className="fw-knoten-kurz">{s?.kurz ?? "…"}</span>
+            {!!s?.zeilen.length && (
+              <span className="fw-zeilen">
+                {s.zeilen.slice(0, klein ? 2 : 3).map((z, j) => (
+                  <span key={j} className="fw-zeile" data-stufe={z.stufe}><i />{z.label}<b>{z.wert}</b></span>
+                ))}
+              </span>
+            )}
           </button>
         );
       })}
