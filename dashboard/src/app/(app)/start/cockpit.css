@@ -1718,3 +1718,20 @@ details.sk-jahr[open] > summary { padding-bottom: 6px; border-bottom: 1px dashed
 .fw[data-klein="true"] .fw-zeile { font-size: 9.5px; }
 .fw[data-klein="true"] .fw-zeile b { font-size: 9.5px; }
 .fw[data-klein="true"] .fw-knoten-name { font-size: 11px; }
+/* Bubbles wieder voll in ihrer Statusfarbe (rot / orange / grün / grau), Schrift weiß */
+.fw .fw-knoten {
+  background: radial-gradient(circle at 32% 24%, color-mix(in srgb, var(--fw-farbe) 62%, white) 0%, var(--fw-farbe) 58%, color-mix(in srgb, var(--fw-farbe) 82%, black) 100%);
+  border: 2px solid color-mix(in srgb, var(--fw-farbe) 70%, white);
+  color: #fff;
+}
+.fw .fw-knoten-kreis { background: rgba(255, 255, 255, 0.22); }
+.fw .fw-knoten-name { color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.18); }
+.fw .fw-knoten-kurz { color: rgba(255, 255, 255, 0.88); }
+.fw .fw-zahl { background: #1f1b3a; box-shadow: 0 0 0 2px #fff; }
+.fw .fw-zeilen { border-top-color: rgba(255, 255, 255, 0.35); }
+.fw .fw-zeile { color: rgba(255, 255, 255, 0.92); }
+.fw .fw-zeile b, .fw .fw-zeile[data-stufe="rot"] b, .fw .fw-zeile[data-stufe="gruen"] b { color: #fff; }
+.fw .fw-zeile i { background: rgba(255, 255, 255, 0.7); }
+.fw .fw-zeile[data-stufe="rot"] i { background: #fff; box-shadow: 0 0 0 2px rgba(127, 29, 29, 0.35); }
+.fw .fw-zeile[data-stufe="gruen"] i { background: #bbf7d0; }
+.fw .fw-zeile[data-stufe="gelb"] i { background: #fde68a; }
