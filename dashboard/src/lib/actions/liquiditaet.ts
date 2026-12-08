@@ -72,6 +72,10 @@ export async function saveLiquiditaetEinstellungen(input: Partial<LiqEinstellung
         }
       : null;
   out.aktion = aktionSauber(input.aktion);
+  out.einmaligeKosten = (Array.isArray(input.einmaligeKosten) ? input.einmaligeKosten : [])
+    .slice(0, 24)
+    .filter((k) => k && typeof k.monat === "string" && /^\d{4}-\d{2}$/.test(k.monat) && Number(k.betrag) > 0)
+    .map((k) => ({ monat: k.monat, betrag: Math.min(10_000_000, Number(k.betrag)), notiz: String(k.notiz ?? "").slice(0, 80) }));
   out.weitereAktionen = (Array.isArray(input.weitereAktionen) ? input.weitereAktionen : [])
     .slice(0, 12)
     .map((a) => aktionSauber(a))

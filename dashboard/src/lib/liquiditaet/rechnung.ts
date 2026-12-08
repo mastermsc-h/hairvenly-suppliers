@@ -110,6 +110,8 @@ export interface LiqEinstellungen {
   weitereAktionen: LiqAktion[];
   /** Erwartete ESt-/GewSt-Nachzahlungen je Steuerjahr (z.B. 2025 im März 2027, 2026 im März 2028). */
   steuerNachzahlungen: LiqSteuerNachzahlung[];
+  /** Einmalige Kosten im Basiszeitraum, die nicht wiederkehren (z.B. Bonus Mitarbeiter Nov. 2026) — aus dem Ø laufender Abgänge raus. */
+  einmaligeKosten: Array<{ monat: string; betrag: number; notiz: string }>;
   /** @deprecated alte Einzel-Einstellung (bis 19.11.2026) → steuerNachzahlungen */
   steuerNachzahlung?: LiqSteuerNachzahlung | null;
 }
@@ -330,6 +332,7 @@ export const LIQ_DEFAULTS: LiqEinstellungen = {
   ebruUsdProKg: null,
   weitereAktionen: [],
   steuerNachzahlungen: [],
+  einmaligeKosten: [],
 };
 
 export function mitDefaults(e: Partial<LiqEinstellungen> | null | undefined): LiqEinstellungen {
@@ -847,6 +850,8 @@ export interface PrognoseErgebnis {
   fx: number;
   fxQuelle: "auto" | "manuell" | "standard";
   einnahmenProTag: number;
+  /** Aus dem Ø laufender Abgänge herausgerechnete einmalige Kosten im Basiszeitraum (€). */
+  laufendEinmalig: number;
   /** Ø Einnahmen vor Bereinigung und was herausgerechnet wurde (Aktionen/Flaute im Basiszeitraum). */
   einnahmenBereinigung: { roh: number; aktionImBasis: number; flauteTageImBasis: number };
   /** Summe der Flaute nach der Aktion im Vorschau-Zeitraum (negativ). */
@@ -1820,7 +1825,9 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
   const normal = normaleEinnahmen(roh, e);
   const einnahmenProTag = normal.proTag;
   const aus = new Set(e.ausgeblendeteKategorien);
-  const laufendProTag = r2(roh.basis.laufend.filter((x) => !aus.has(x.kategorie)).reduce((s, x) => s + x.summe, 0) / tage);
+  // Einmaliges im Basiszeitraum (Bonus o.ä.) wiederholt sich nicht → aus dem Ø heraus (laufend ist negativ)
+  const einmalig = (e.einmaligeKosten ?? []).filter((k) => roh.basis.monate.includes(k.monat)).reduce((s, k) => s + Math.max(0, k.betrag), 0);
+  const laufendProTag = r2(Math.min(0, roh.basis.laufend.filter((x) => !aus.has(x.kategorie)).reduce((s, x) => s + x.summe, 0) + einmalig) / tage);
   const andereProTag = r2(roh.basis.andereLieferanten / tage);
   // Andere Lieferanten (Ebru …): Ware UND deren Einfuhrabgaben — die EUSt-Rückholung steckt schon in der USt
   const andereGesamtProTag = andereProTag - (plan.eustAndereMonat * 12) / 365;
@@ -1906,6 +1913,7 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
     fx: plan.fx,
     fxQuelle: plan.fxQuelle,
     einnahmenProTag,
+    laufendEinmalig: r2(einmalig),
     einnahmenBereinigung: { roh: normal.roh, aktionImBasis: normal.aktionImBasis, flauteTageImBasis: normal.flauteTageImBasis },
     nachlaufSumme: r2([...plan.einnahmenKorrektur.values()].reduce((s, x) => s + x, 0)),
     laufendProTag,

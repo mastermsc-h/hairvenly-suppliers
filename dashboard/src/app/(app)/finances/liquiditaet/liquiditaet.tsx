@@ -12,6 +12,7 @@ import { AMPEL_STIL } from "../../orders/liquiditaet-badge";
 import EinfuhrRechnung from "./einfuhr-rechnung";
 import ZahlTermin, { type TerminEntwurf } from "./zahl-termin";
 import { saveLiquiditaetEinstellungen, setZahlTermin } from "@/lib/actions/liquiditaet";
+import type { VorschauVergleich } from "@/lib/liquiditaet/vergleich";
 
 type VerbrauchWerte = { avg12mKg: number; avg3mKg: number; d30Kg: number; avg3mEur: number } | null;
 export type Verbrauch = { glatt: VerbrauchWerte; wellig: VerbrauchWerte; stand: string | null };
@@ -76,7 +77,15 @@ type Zug = {
 /** Eine Zeile der Zahlungsliste unter dem Diagramm. */
 type ZahlZeile = { datum: string; gruppe: ZahlGruppe; label: string; betrag: number; bezahlt: boolean; ev?: Ereignis };
 
-export default function Liquiditaet({ roh, gespeichert, verbrauch, verlauf }: { roh: LiqRohdaten; gespeichert: LiqEinstellungen; verbrauch: Verbrauch | null; verlauf: VerlaufTag[] }) {
+export default function Liquiditaet({
+  roh, gespeichert, verbrauch, verlauf, vergleich = null,
+}: {
+  roh: LiqRohdaten;
+  gespeichert: LiqEinstellungen;
+  verbrauch: Verbrauch | null;
+  verlauf: VerlaufTag[];
+  vergleich?: VorschauVergleich | { erster: true } | null;
+}) {
   const [e, setE] = useState<LiqEinstellungen>(gespeichert);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -446,6 +455,8 @@ export default function Liquiditaet({ roh, gespeichert, verbrauch, verlauf }: { 
         </div>
       )}
 
+      {vergleich && <VergleichBox v={vergleich} />}
+
       {/* Kennzahlen */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <Kachel
@@ -482,7 +493,16 @@ export default function Liquiditaet({ roh, gespeichert, verbrauch, verlauf }: { 
           }
           tone="green"
         />
-        <Kachel label="Ø laufende Abgänge" value={eur(-laufendMonat)} sub="pro Monat (ohne Ware & Steuern)" />
+        <Kachel
+          label="Ø laufende Abgänge"
+          value={eur(-laufendMonat)}
+          sub={
+            <>
+              pro Monat (ohne Ware &amp; Steuern)
+              {p.laufendEinmalig > 0 && <span className="block">ohne Einmaliges ({eur(p.laufendEinmalig)}) im Basiszeitraum</span>}
+            </>
+          }
+        />
         <Kachel label="Frei pro Tag" value={eur(freiProTag)} sub="vor Lieferanten & Steuern" tone={freiProTag >= 0 ? "green" : "red"} />
         <Kachel label="Tiefpunkt" value={eur(p.tiefpunkt.saldo)} sub={deDate(p.tiefpunkt.datum)} tone={p.tiefpunkt.saldo < 0 ? "red" : p.tiefpunkt.saldo < e.puffer ? "amber" : "green"} />
       </div>
@@ -1239,6 +1259,7 @@ export default function Liquiditaet({ roh, gespeichert, verbrauch, verlauf }: { 
             </>
           )}
         </div>
+        <EinmaligeKosten liste={e.einmaligeKosten ?? []} monate={roh.basis.monate} onChange={(l) => set("einmaligeKosten", l)} />
         <div className="mt-4 flex items-center gap-3">
           <button
             onClick={speichern}
@@ -1248,7 +1269,7 @@ export default function Liquiditaet({ roh, gespeichert, verbrauch, verlauf }: { 
             {saving ? <Loader2 size={14} className="animate-spin" /> : msg?.ok ? <Check size={14} /> : null}
             Speichern
           </button>
-          <button onClick={() => setE({ ...LIQ_DEFAULTS, aktion: e.aktion, weitereAktionen: e.weitereAktionen, steuerNachzahlungen: e.steuerNachzahlungen })} className="text-sm text-neutral-500 hover:text-neutral-900">Standardwerte</button>
+          <button onClick={() => setE({ ...LIQ_DEFAULTS, aktion: e.aktion, weitereAktionen: e.weitereAktionen, steuerNachzahlungen: e.steuerNachzahlungen, einmaligeKosten: e.einmaligeKosten })} className="text-sm text-neutral-500 hover:text-neutral-900">Standardwerte</button>
           {geaendert && !saving && <span className="text-xs text-amber-700">Vorschau zeigt ungespeicherte Annahmen</span>}
           {msg && <span className={`text-xs ${msg.ok ? "text-emerald-700" : "text-red-700"}`}>{msg.text}</span>}
         </div>
@@ -1419,6 +1440,78 @@ function aktionAbschnitte(a: LiqAktion): Array<[string, string]> {
     }
   }
   return out;
+}
+
+/** „Seit … geändert“: Vergleich mit dem letzten gespeicherten Stand der Vorschau (vor heute). */
+function VergleichBox({ v }: { v: VorschauVergleich | { erster: true } }) {
+  const [offen, setOffen] = useState(false);
+  if ("erster" in v) {
+    return <div className="rounded-xl border border-neutral-200 bg-white px-4 py-2 text-xs text-neutral-500">Ab morgen steht hier, was sich seit heute an der Vorschau geändert hat — und warum.</div>;
+  }
+  const d = v.tiefpunkt.neu.saldo - v.tiefpunkt.alt.saldo;
+  const mitBetrag = v.punkte.filter((x) => x.eur !== null);
+  const ohne = v.punkte.filter((x) => x.eur === null);
+  return (
+    <div className="rounded-xl border border-neutral-200 bg-white px-4 py-2.5 text-sm">
+      <button onClick={() => setOffen(!offen)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-left">
+        {offen ? <ChevronDown size={15} className="text-neutral-400" /> : <ChevronRight size={15} className="text-neutral-400" />}
+        <span className="font-semibold text-neutral-900">Seit {deDate(v.seit)} geändert</span>
+        <span className="text-neutral-600">
+          Tiefpunkt {eur(v.tiefpunkt.alt.saldo)} ({deDate(v.tiefpunkt.alt.datum)}) → <b className={d < 0 ? "text-red-700" : "text-emerald-700"}>{eur(v.tiefpunkt.neu.saldo)}</b> ({deDate(v.tiefpunkt.neu.datum)})
+          {Math.abs(d) >= 1 && <span className={`ml-1 ${d < 0 ? "text-red-700" : "text-emerald-700"}`}>{d >= 0 ? "+" : "−"}{eur(Math.abs(d))}</span>}
+        </span>
+        {!offen && <span className="text-xs text-neutral-400">{v.punkte.length ? `${v.punkte.length} Gründe — aufklappen` : "keine wesentlichen Änderungen"}</span>}
+      </button>
+      {offen && (
+        <div className="mt-2 space-y-1 text-xs">
+          {v.punkte.length === 0 && <div className="text-neutral-500">Keine wesentlichen Änderungen — die Kurve hat sich nur durch den neuen Tag verschoben.</div>}
+          {[...mitBetrag, ...ohne].map((x, i) => (
+            <div key={i} className="flex items-baseline justify-between gap-3">
+              <span className="text-neutral-700">{x.text}</span>
+              {x.eur !== null && (
+                <span className={`shrink-0 tabular-nums font-medium ${x.eur >= 0 ? "text-emerald-700" : "text-red-700"}`}>
+                  {x.eur >= 0 ? "+" : "−"}{eur(Math.abs(x.eur))}
+                </span>
+              )}
+            </div>
+          ))}
+          <p className="pt-1 text-[11px] text-neutral-400">
+            Vergleich mit dem letzten Stand vor heute (gespeicherte Annahmen, 120 Tage, bis {deDate(v.bis)}). Beträge = Wirkung aufs Konto in diesem Zeitraum: + besser, − schlechter.
+            Einzelposten können sich überschneiden (z.B. eine Zahlung, die heute gebucht wurde und deshalb im Plan entfällt).
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Einmalige Kosten im Basiszeitraum (Bonus o.ä.) — kommen nicht wieder, also nicht im Ø laufender Abgänge. */
+function EinmaligeKosten({ liste, monate, onChange }: { liste: LiqEinstellungen["einmaligeKosten"]; monate: string[]; onChange: (l: LiqEinstellungen["einmaligeKosten"]) => void }) {
+  const set = (i: number, patch: Partial<LiqEinstellungen["einmaligeKosten"][number]>) => onChange(liste.map((k, j) => (j === i ? { ...k, ...patch } : k)));
+  const inp = "rounded-lg border border-neutral-300 px-2 py-1 text-sm";
+  return (
+    <div className="mt-4 border-t border-neutral-100 pt-3">
+      <div className="text-xs font-medium text-neutral-600">Einmalige Kosten im Basiszeitraum (kommen nicht wieder, z. B. Bonus) — werden aus dem Ø laufender Abgänge herausgerechnet</div>
+      <div className="mt-2 space-y-1.5">
+        {liste.map((k, i) => (
+          <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
+            <input type="month" value={k.monat} onChange={(ev) => ev.target.value && set(i, { monat: ev.target.value })} className={inp} />
+            <input type="number" min={0} step={100} value={k.betrag} onChange={(ev) => set(i, { betrag: Math.max(0, Number(ev.target.value) || 0) })} className={`${inp} w-28`} />
+            <span className="text-neutral-500">€</span>
+            <input value={k.notiz} placeholder="wofür" onChange={(ev) => set(i, { notiz: ev.target.value })} className={`${inp} flex-1 min-w-32`} />
+            {!monate.includes(k.monat) && <span className="text-xs text-neutral-400">liegt nicht im Basiszeitraum — wirkt nicht</span>}
+            <button onClick={() => onChange(liste.filter((_, j) => j !== i))} className="text-xs text-neutral-500 underline decoration-dotted underline-offset-2 hover:text-red-700">entfernen</button>
+          </div>
+        ))}
+      </div>
+      <button
+        onClick={() => onChange([...liste, { monat: monate.at(-1) ?? new Date().toISOString().slice(0, 7), betrag: 0, notiz: "" }])}
+        className="mt-2 rounded-lg border border-neutral-300 px-3 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-50"
+      >
+        + einmalige Kosten
+      </button>
+    </div>
+  );
 }
 
 /**
