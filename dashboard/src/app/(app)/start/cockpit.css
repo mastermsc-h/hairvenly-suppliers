@@ -1750,3 +1750,40 @@ details.sk-jahr[open] > summary { padding-bottom: 6px; border-bottom: 1px dashed
 }
 .ck .ck-panel[data-ohne-rahmen="true"]:not([data-zu="true"]):hover .ck-kopf,
 .ck[data-anpassen="true"] .ck-panel[data-ohne-rahmen="true"] .ck-kopf { opacity: 1; }
+
+/* ── Geburtstage: nur ein Symbol, ohne Box ─────────────────────────────── */
+.ck .react-grid-item:has(.gb[data-offen="true"]) { z-index: 40; }
+.gb { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; width: 100%; }
+.gb-knopf { position: relative; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 999px; color: #c2417a; background: none; border: 0; cursor: pointer; transition: transform 0.2s; }
+.gb-knopf:hover { transform: scale(1.08); }
+.gb-icon { width: 34px; height: 34px; filter: drop-shadow(0 2px 6px rgba(194, 65, 122, 0.25)); }
+.gb[data-feier="true"] .gb-icon { color: #d63384; animation: gb-wippen 1.6s ease-in-out infinite; transform-origin: 50% 90%; }
+@keyframes gb-wippen { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg) scale(1.06); } }
+.gb-marke { position: absolute; top: 2px; right: 0; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: #c2417a; color: #fff; font-size: 10px; font-weight: 700; line-height: 17px; text-align: center; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9); }
+.gb-unter { max-width: 100%; font-size: 10.5px; font-weight: 600; color: #6b4458; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gb[data-feier="true"] .gb-unter { color: #c2417a; }
+.gb-konfetti { position: absolute; inset: 0; pointer-events: none; }
+.gb-konfetti i { position: absolute; left: 50%; top: 45%; width: 5px; height: 5px; border-radius: 1px; opacity: 0; animation: gb-konfetti 2.4s ease-out infinite; }
+.gb-konfetti i:nth-child(1) { background: #f472b6; --gx: -26px; --gy: -24px; }
+.gb-konfetti i:nth-child(2) { background: #facc15; --gx: 24px; --gy: -26px; animation-delay: 0.3s; }
+.gb-konfetti i:nth-child(3) { background: #60a5fa; --gx: -30px; --gy: 4px; animation-delay: 0.6s; }
+.gb-konfetti i:nth-child(4) { background: #34d399; --gx: 30px; --gy: 2px; animation-delay: 0.9s; }
+.gb-konfetti i:nth-child(5) { background: #a78bfa; --gx: -12px; --gy: -32px; animation-delay: 1.2s; }
+.gb-konfetti i:nth-child(6) { background: #fb923c; --gx: 14px; --gy: -32px; animation-delay: 1.5s; }
+.gb-konfetti i:nth-child(7) { background: #f472b6; --gx: -22px; --gy: 20px; animation-delay: 1.8s; }
+.gb-konfetti i:nth-child(8) { background: #facc15; --gx: 22px; --gy: 18px; animation-delay: 2.1s; }
+@keyframes gb-konfetti { 0% { opacity: 0; transform: translate(-50%, -50%) scale(0.4); } 15% { opacity: 1; } 100% { opacity: 0; transform: translate(calc(-50% + var(--gx)), calc(-50% + var(--gy))) rotate(200deg); } }
+.gb-liste { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 6px; width: 220px; padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4); border: 1px solid rgba(194, 65, 122, 0.18); box-shadow: 0 12px 32px rgba(60, 20, 40, 0.18); z-index: 10; text-align: left; animation: gb-auf 0.18s ease-out; }
+@keyframes gb-auf { from { opacity: 0; transform: translate(-50%, -4px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.gb-titel { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a8517c; margin-bottom: 6px; }
+.gb-liste ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.gb-liste li { display: flex; flex-direction: column; font-size: 12px; line-height: 1.25; }
+.gb-liste li[data-heute="true"] .gb-n { color: #c2417a; }
+.gb-n { font-weight: 600; color: #2b1d24; }
+.gb-n em { font-style: normal; font-weight: 400; color: #8a6b7a; }
+.gb-w { font-size: 11px; color: #8a6b7a; }
+.gb-leer { font-size: 12px; color: #8a6b7a; }
+@media (prefers-reduced-motion: reduce) { .gb-icon, .gb-konfetti i { animation: none !important; } }
+.gb-liste[data-seite="links"] { left: 0; transform: none; animation-name: gb-auf-seite; }
+.gb-liste[data-seite="rechts"] { left: auto; right: 0; transform: none; animation-name: gb-auf-seite; }
+@keyframes gb-auf-seite { from { opacity: 0; translate: 0 -4px; } to { opacity: 1; translate: 0 0; } }

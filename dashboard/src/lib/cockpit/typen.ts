@@ -463,6 +463,7 @@ export const WIDGETS = [
   { id: "pflanze", name: "Umsatz-Pflanze", info: "Wächst, wenn der Monat besser läuft als im Vorjahr", feature: "finances" },
   { id: "polaroid", name: "Polaroids", info: "Eure Fotos als Stapel", feature: null },
   { id: "wetter", name: "Wetter & Tag", info: "Bremen heute, rund", feature: null },
+  { id: "geburtstage", name: "Geburtstage", info: "Nur ein Symbol: wer heute oder bald Geburtstag hat", feature: null },
   { id: "notizen", name: "Notizzettel", info: "Nur für dich", feature: null },
   { id: "ideen", name: "Ideen & Inspiration", info: "Sammelstelle fürs Team", feature: null },
   { id: "pfeiler", name: "Wachstumspfeiler", info: "Die großen Hebel des Unternehmens", feature: null },
@@ -518,6 +519,7 @@ const STANDARD_LAYOUT_GROB: LayoutItem[] = [
   { i: "pflanze", x: 3, y: 111, w: 2, h: 9 },
   { i: "polaroid", x: 5, y: 111, w: 4, h: 9 },
   { i: "wetter", x: 9, y: 111, w: 3, h: 9 },
+  { i: "geburtstage", x: 0, y: 173, w: 1, h: 3 },
   { i: "steuerkasse", x: 0, y: 120, w: 12, h: 15 },
   { i: "kanaele", x: 0, y: 135, w: 12, h: 15 },
   { i: "gewerbe", x: 0, y: 150, w: 8, h: 12 },
@@ -537,4 +539,9 @@ export const MIN_GROESSE: Record<string, { w: number; h: number }> = {
   gewerbe: { w: 5, h: 28 },
   team: { w: 6, h: 30 },
   waechter: { w: 6, h: 28 },
+  geburtstage: { w: 1, h: 6 },
 };
+
+/** Geburtstage fürs Mini-Widget: heute und die nächsten Wochen (nur Vorname). */
+export interface GeburtstagEintrag { name: string; datum: string; inTagen: number; alter: number | null }
+export type GeburtstageDaten = GeburtstagEintrag[];

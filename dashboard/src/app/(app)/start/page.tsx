@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { requireProfile, hasFeature } from "@/lib/auth";
 import {
   ladeAusland, ladeInstagram, ladeIgAnfragen, ladeWerbung, ladeBesucher, ladeTotesKapital, ladeChats, ladeEintraege, ladeHy, ladeKampagnen, ladeLayout, ladeLiquiditaet, ladePflichten,
-  ladeGewerbe, ladeTeam12, ladeShopify, ladeSignale, ladeSteuerKasse, ladeTeam, ladeUmsatz,
+  ladeGewerbe, ladeGeburtstage, ladeTeam12, ladeShopify, ladeSignale, ladeSteuerKasse, ladeTeam, ladeUmsatz,
 } from "@/lib/cockpit/daten";
 import { WIDGETS } from "@/lib/cockpit/typen";
 import CockpitGrid from "./cockpit-grid";
@@ -14,6 +14,7 @@ import KanaeleWidget from "./widget-kanaele";
 import GewerbeWidget from "./widget-gewerbe";
 import TeamWidget from "./widget-team";
 import WaechterWidget from "./widget-waechter";
+import GeburtstageWidget from "./widget-geburtstage";
 import { WAECHTER_KATALOG, ladeWaechter, ladeWaechterAuswahl } from "@/lib/waechter";
 import { ladeKanalStaende } from "@/lib/marketing-kanaele";
 import RoutinenWidget from "./widget-routinen";
@@ -82,6 +83,7 @@ export default async function StartPage() {
   const anzeigeName = profile.display_name ?? profile.username ?? "du";
   inhalte.hailey = warte(<Mit lade={() => ladeHailey({ finanzen, chatbot, name: anzeigeName, userId: profile.id })}>{(d) => <HaileyWidget d={d} />}</Mit>);
   inhalte.polaroid = warte(<Mit lade={() => ladePolaroids(profile.id)}>{(d) => <PolaroidWidget bilder={d} />}</Mit>);
+  inhalte.geburtstage = warte(<Mit lade={ladeGeburtstage}>{(d) => <GeburtstageWidget d={d} />}</Mit>);
   inhalte.wetter = warte(<Mit lade={ladeWetter}>{(d) => <WetterWidget d={d} />}</Mit>);
   if (finanzen) inhalte.pflanze = warte(<Mit lade={ladePflanze}>{(d) => <PflanzeWidget d={d} />}</Mit>);
   inhalte.kanaele = warte(<Mit lade={ladeKanalStaende}>{(d) => <KanaeleWidget d={d} />}</Mit>);

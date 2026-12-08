@@ -6,7 +6,7 @@ import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "re
 import ReactGridLayout, { useContainerWidth, verticalCompactor, type Compactor, type Layout } from "react-grid-layout";
 import "react-grid-layout/css/styles.css";
 import {
-  Activity, BadgePercent, CheckSquare, Compass, Eye, EyeOff, Flag, Gauge, Globe2, Camera, Newspaper, Repeat, Smile, Sprout, Images, CloudSun, CloudLightning, Inbox, Target, Megaphone, PackageX, HeartPulse, Lightbulb, MessageSquare,
+  Activity, BadgePercent, CheckSquare, Compass, Eye, EyeOff, Flag, Gauge, Globe2, Camera, Newspaper, Repeat, Smile, Sprout, Images, CloudSun, Cake, CloudLightning, Inbox, Target, Megaphone, PackageX, HeartPulse, Lightbulb, MessageSquare,
   MousePointerClick, Landmark, Clapperboard, Briefcase, Stamp, ShieldCheck, RotateCcw, Settings2, SlidersHorizontal, Zap, ShoppingBag, StickyNote, TrendingUp, Wallet, Waves, Check, GripVertical, BrainCircuit, ShieldAlert, FileWarning } from "lucide-react";
 import { cockpitLayoutZuruecksetzen, speichereCockpitLayout } from "@/lib/actions/cockpit";
 import { ChevronDown, ChevronUp, Focus, Plus, SquareDashed, Square, X } from "lucide-react";
@@ -18,11 +18,11 @@ const ICONS: Record<string, React.ComponentType<{ size?: number }>> = {
   hi: BrainCircuit,
   lage: Activity, umsatz: TrendingUp, chats: MessageSquare, hy: HeartPulse, aufgaben: CheckSquare, pflichten: Wallet,
   shopify: ShoppingBag, besucher: MousePointerClick, notizen: StickyNote, ideen: Lightbulb, pfeiler: Gauge,
-  meilensteine: Flag, ausland: Globe2, toteskapital: PackageX, marketing: Megaphone, instagram: Camera, sturm: CloudLightning, newsletter: Newspaper, routinen: Repeat, hailey: Smile, pflanze: Sprout, polaroid: Images, wetter: CloudSun, iganfragen: Inbox, werbung: Target, aktionen: BadgePercent, steuerkasse: Landmark, kanaele: Clapperboard, gewerbe: Briefcase, team: Stamp, waechter: ShieldCheck, philosophie: Compass, liquiditaet: Waves, zahlwarn: ShieldAlert, ustwarn: FileWarning,
+  meilensteine: Flag, ausland: Globe2, toteskapital: PackageX, marketing: Megaphone, instagram: Camera, sturm: CloudLightning, newsletter: Newspaper, routinen: Repeat, hailey: Smile, pflanze: Sprout, polaroid: Images, wetter: CloudSun, geburtstage: Cake, iganfragen: Inbox, werbung: Target, aktionen: BadgePercent, steuerkasse: Landmark, kanaele: Clapperboard, gewerbe: Briefcase, team: Stamp, waechter: ShieldCheck, philosophie: Compass, liquiditaet: Waves, zahlwarn: ShieldAlert, ustwarn: FileWarning,
 };
 
 /** Fenster ohne sichtbaren Rahmen: die Form gibt der Inhalt (Figur, Pflanze, Fotos, Kreis, Zeitung). */
-const FREI = new Set(["hailey", "pflanze", "polaroid", "wetter"]);
+const FREI = new Set(["hailey", "pflanze", "polaroid", "wetter", "geburtstage"]);
 
 /** Neue Fenster, die in gespeicherten Anordnungen oben statt unten erscheinen (Warnungen). */
 const NEU_OBEN = new Set(["zahlwarn", "ustwarn"]);

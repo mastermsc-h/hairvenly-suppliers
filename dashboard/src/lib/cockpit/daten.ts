@@ -17,7 +17,7 @@ import type { FinanzMonatsdaten } from "@/lib/types";
 import { compute, gewinnStand, taxChain } from "@/lib/finanzen/steuerrechnung";
 import type {
   Ampel, AuslandDaten, BesucherDaten, ChatDaten, CockpitLayout, Eintrag, EintragArt, HyDaten, KampagneDaten,
-  GewerbeDaten, TeamDaten, LiqGruppe, LiquiditaetDaten, PflichtenDaten, SteuerArt, SteuerKasseDaten, PflichtPosten, ShopifyDaten, Signal, TotesKapitalDaten, InstagramDaten, IgAnfragenDaten, IgAnfragenPeriode, WerbungDaten, UmsatzDaten,
+  GewerbeDaten, GeburtstageDaten, TeamDaten, LiqGruppe, LiquiditaetDaten, PflichtenDaten, SteuerArt, SteuerKasseDaten, PflichtPosten, ShopifyDaten, Signal, TotesKapitalDaten, InstagramDaten, IgAnfragenDaten, IgAnfragenPeriode, WerbungDaten, UmsatzDaten,
 } from "./typen";
 
 const berlin = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" });
@@ -1170,4 +1170,34 @@ export const ladeTeam12 = cache(async (): Promise<TeamDaten> => {
     letzteSpaet: lv ? { id: lv.staff_id, name: name.get(lv.staff_id)!, datum: lv.datum, minuten: lv.minuten } : null,
     gleicherStart: haeufig && haeufig[1] >= 3 ? { datum: haeufig[0], anzahl: haeufig[1] } : null,
   };
+});
+
+/** Geburtstage aktiver Mitarbeiter: heute + nächste 45 Tage, sortiert. Datum nach Berliner Zeit.
+ *  29.02. wird in Nicht-Schaltjahren am 28.02. gefeiert. */
+export const ladeGeburtstage = cache(async (): Promise<GeburtstageDaten> => {
+  const sb = createServiceClient();
+  const { data } = await sb.from("staff_members").select("name, birth_date").eq("active", true).not("birth_date", "is", null);
+  const heute = heuteBerlin();
+  const [ty, tm, td] = heute.split("-").map(Number);
+  const basis = Date.UTC(ty, tm - 1, td);
+  const schalt = (j: number) => (j % 4 === 0 && j % 100 !== 0) || j % 400 === 0;
+  const naechster = (j: number, m: number, t: number) => Date.UTC(j, m - 1, m === 2 && t === 29 && !schalt(j) ? 28 : t);
+  const res: GeburtstageDaten = [];
+  for (const r of (data ?? []) as { name: string | null; birth_date: string | null }[]) {
+    if (!r.birth_date || !r.name) continue;
+    const [by, bm, bd] = r.birth_date.slice(0, 10).split("-").map(Number);
+    if (!bm || !bd) continue;
+    let jahr = ty;
+    let n = naechster(jahr, bm, bd);
+    if (n < basis) { jahr += 1; n = naechster(jahr, bm, bd); }
+    const inTagen = Math.round((n - basis) / 86400000);
+    if (inTagen > 45) continue;
+    res.push({
+      name: r.name.trim().split(/\s+/)[0],
+      datum: new Date(n).toISOString().slice(0, 10),
+      inTagen,
+      alter: by > 1900 ? jahr - by : null,
+    });
+  }
+  return res.sort((a, b) => a.inTagen - b.inTagen || a.name.localeCompare(b.name, "de"));
 });
