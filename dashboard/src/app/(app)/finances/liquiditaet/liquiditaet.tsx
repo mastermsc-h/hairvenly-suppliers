@@ -467,7 +467,21 @@ export default function Liquiditaet({ roh, gespeichert, verbrauch, verlauf }: { 
             </span>
           }
         />
-        <Kachel label="Ø Einnahmen / Tag" value={eur(p.einnahmenProTag)} sub={`${eur((p.einnahmenProTag * 365) / 12)} / Monat`} tone="green" />
+        <Kachel
+          label="Ø Einnahmen / Tag"
+          value={eur(p.einnahmenProTag)}
+          sub={
+            <>
+              {eur((p.einnahmenProTag * 365) / 12)} / Monat
+              {p.einnahmenBereinigung.aktionImBasis > 0 && (
+                <span className="block" title={`Roh-Ø ${eur(p.einnahmenBereinigung.roh)}/Tag — Aktionen laufen als eigener Posten`}>
+                  ohne Aktions-Mehrumsatz ({eur(p.einnahmenBereinigung.aktionImBasis)}) im Basiszeitraum
+                </span>
+              )}
+            </>
+          }
+          tone="green"
+        />
         <Kachel label="Ø laufende Abgänge" value={eur(-laufendMonat)} sub="pro Monat (ohne Ware & Steuern)" />
         <Kachel label="Frei pro Tag" value={eur(freiProTag)} sub="vor Lieferanten & Steuern" tone={freiProTag >= 0 ? "green" : "red"} />
         <Kachel label="Tiefpunkt" value={eur(p.tiefpunkt.saldo)} sub={deDate(p.tiefpunkt.datum)} tone={p.tiefpunkt.saldo < 0 ? "red" : p.tiefpunkt.saldo < e.puffer ? "amber" : "green"} />

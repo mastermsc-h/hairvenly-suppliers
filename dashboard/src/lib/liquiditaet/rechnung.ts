@@ -847,6 +847,8 @@ export interface PrognoseErgebnis {
   fx: number;
   fxQuelle: "auto" | "manuell" | "standard";
   einnahmenProTag: number;
+  /** Ø Einnahmen vor Bereinigung und was herausgerechnet wurde (Aktionen/Flaute im Basiszeitraum). */
+  einnahmenBereinigung: { roh: number; aktionImBasis: number; flauteTageImBasis: number };
   /** Summe der Flaute nach der Aktion im Vorschau-Zeitraum (negativ). */
   nachlaufSumme: number;
   laufendProTag: number; // negativ
@@ -1102,6 +1104,43 @@ export function ratenVerschiebungenJetzt(
     if (!alt || (alt.basisZahlung ?? "") < basis) out.set(nr, { ...v, schluessel });
   }
   return out;
+}
+
+/**
+ * Normale Einnahmen pro Tag aus dem Basiszeitraum (letzte 3 volle Monate), bereinigt um Aktionen: Mehrumsatz-
+ * Eingänge einer Aktion (Black Friday) und Flaute-Tage danach würden sonst doppelt zählen — einmal im Ø und
+ * einmal als eigener Posten. Ab 01.12.2026 lag der November im Basiszeitraum: Ø sprang 7.483 → 8.950 €/Tag.
+ * N = (Einnahmen − Aktionseingänge) / (Tage − Σ Flaute-Abschlag).
+ */
+export function normaleEinnahmen(roh: Pick<LiqRohdaten, "basis">, e: Pick<LiqEinstellungen, "aktion" | "weitereAktionen">): { proTag: number; roh: number; aktionImBasis: number; flauteTageImBasis: number } {
+  const tage = Math.max(1, roh.basis.tage);
+  const rohProTag = roh.basis.einnahmen / tage;
+  const monate = roh.basis.monate;
+  if (!monate.length) return { proTag: r2(rohProTag), roh: r2(rohProTag), aktionImBasis: 0, flauteTageImBasis: 0 };
+  const von = `${monate[0]}-01`;
+  const bis = plusTage(`${naechsterMonat(monate.at(-1) as string)}-01`, -1);
+  let aktion = 0;
+  let flaute = 0;
+  for (const ak of [e.aktion, ...(e.weitereAktionen ?? [])]) {
+    if (!ak || !(ak.mehrumsatzBrutto > 0) || ak.von > ak.bis) continue;
+    const n = tageZwischen(ak.von, ak.bis) + 1;
+    const profil = ak.profil.length === n && ak.profil.some((x) => x > 0) ? ak.profil.map((x) => Math.max(0, x)) : Array(n).fill(1);
+    const summe = profil.reduce((a, x) => a + x, 0);
+    for (let i = 0; i < n; i++) {
+      const eingang = plusWerktage(plusTage(ak.von, i), ak.verzugTage);
+      if (eingang >= von && eingang <= bis) aktion += ((ak.mehrumsatzBrutto * profil[i]) / summe) * (ak.auszahlungProzent / 100);
+    }
+    if (ak.nachlauf?.aktiv) {
+      for (const ab of ak.nachlauf.abschnitte) {
+        for (let d = ab.von < von ? von : ab.von; d <= ab.bis && d <= bis; d = plusTage(d, 1)) flaute += 1 - ab.faktor;
+      }
+    }
+  }
+  const rest = roh.basis.einnahmen - aktion;
+  const tageNormal = tage - flaute;
+  // Unplausibel (Aktion größer als alle Einnahmen o.ä.) → unbereinigt
+  if (rest <= 0 || tageNormal <= tage / 2) return { proTag: r2(rohProTag), roh: r2(rohProTag), aktionImBasis: 0, flauteTageImBasis: 0 };
+  return { proTag: r2(rest / tageNormal), roh: r2(rohProTag), aktionImBasis: r2(aktion), flauteTageImBasis: r2(flaute) };
 }
 
 export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzenario | null = null): Plan {
@@ -1438,7 +1477,7 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
   const einnahmenKorrektur = new Map<string, number>();
   const nl = a?.nachlauf;
   if (nl?.aktiv) {
-    const normal = roh.basis.einnahmen / Math.max(1, roh.basis.tage);
+    const normal = normaleEinnahmen(roh, e).proTag;
     for (const ab of nl.abschnitte) {
       if (!(ab.faktor >= 0) || ab.von > ab.bis) continue;
       for (let d = ab.von < start ? start : ab.von; d <= ab.bis && d <= ende; d = plusTage(d, 1)) {
@@ -1778,7 +1817,8 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
   // "Nur das Nötigste": Bestellmengen nach Lagerbestand (Mindestbedarf, bis die Ziel-Reichweite erreicht ist)
   const plan = erstellePlan(roh, e, szenario?.nurNoetigstes ? szenario : null);
   const tage = Math.max(1, roh.basis.tage);
-  const einnahmenProTag = r2(roh.basis.einnahmen / tage);
+  const normal = normaleEinnahmen(roh, e);
+  const einnahmenProTag = normal.proTag;
   const aus = new Set(e.ausgeblendeteKategorien);
   const laufendProTag = r2(roh.basis.laufend.filter((x) => !aus.has(x.kategorie)).reduce((s, x) => s + x.summe, 0) / tage);
   const andereProTag = r2(roh.basis.andereLieferanten / tage);
@@ -1866,6 +1906,7 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
     fx: plan.fx,
     fxQuelle: plan.fxQuelle,
     einnahmenProTag,
+    einnahmenBereinigung: { roh: normal.roh, aktionImBasis: normal.aktionImBasis, flauteTageImBasis: normal.flauteTageImBasis },
     nachlaufSumme: r2([...plan.einnahmenKorrektur.values()].reduce((s, x) => s + x, 0)),
     laufendProTag,
     andereLieferantenProTag: r2(andereGesamtProTag),

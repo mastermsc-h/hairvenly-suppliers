@@ -582,6 +582,15 @@ const bfRoh = roh({ heute: "2026-12-03", saldoStand: "2026-12-03" });
 check("Aktion: Eingang am schon gebuchten Tag (heute geladen) zählt nicht doppelt", L.prognose(bfRoh, { ...E0, aktion: bf }).ereignisse.filter((x) => x.art === "aktion").length, 0);
 check("Aktion: ohne heutige Buchungen zählt der heutige Eingang noch", L.prognose(roh({ heute: "2026-12-03", saldoStand: "2026-12-02" }), { ...E0, aktion: bf }).ereignisse.filter((x) => x.art === "aktion").map((x) => x.datum), ["2026-12-03"]);
 
+// User 08.12.2026: Ø Einnahmen sprang mit November (Black Friday) im Basiszeitraum — Aktion nicht doppelt zählen
+const nbBasis = { basis: { monate: ["2026-09", "2026-10", "2026-11"], tage: 91, einnahmen: 91 * 7000 + 150000, laufend: [], andereLieferanten: 0, monatsWerte: [] } };
+const bfAkt = { aktiv: true, label: "BF", von: "2026-11-13", bis: "2026-11-22", mehrumsatzBrutto: 150000, profil: [], verzugTage: 3, auszahlungProzent: 100, quelle: "" };
+check("Normale Einnahmen: BF-Mehrumsatz im Basiszeitraum wird herausgerechnet", L.normaleEinnahmen(nbBasis, { aktion: bfAkt, weitereAktionen: [] }).proTag, 7000);
+check("Normale Einnahmen: ohne Aktion = roh", L.normaleEinnahmen(nbBasis, { aktion: null, weitereAktionen: [] }).proTag, Math.round(((91 * 7000 + 150000) / 91) * 100) / 100);
+check("Normale Einnahmen: Aktion außerhalb der Basis zählt nicht", L.normaleEinnahmen(nbBasis, { aktion: { ...bfAkt, von: "2027-11-13", bis: "2027-11-22" }, weitereAktionen: [] }).aktionImBasis, 0);
+const nbFl = { basis: { ...nbBasis.basis, einnahmen: 91 * 7000 - 10 * 7000 * 0.5 } };
+check("Normale Einnahmen: Flaute-Tage im Basiszeitraum hochgerechnet", L.normaleEinnahmen(nbFl, { aktion: { ...bfAkt, mehrumsatzBrutto: 0.01, nachlauf: { aktiv: true, quelle: "", abschnitte: [{ von: "2026-11-01", bis: "2026-11-10", faktor: 0.5 }] } }, weitereAktionen: [] }).proTag, 7000);
+
 // Defaults
 check("Defaults vollständig", Object.keys(L.mitDefaults({})).length, Object.keys(L.LIQ_DEFAULTS).length);
 
