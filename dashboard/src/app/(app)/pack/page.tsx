@@ -62,10 +62,29 @@ export default async function PackPage() {
       .map((s) => s.order_name)
       .filter((n) => !shopifyNameSet.has(n) && !n.startsWith("#DEMO-"));
     if (reopenedNames.length > 0) {
+      // Welche dieser Bestellungen tragen einen aktiven Nachsende-Flag
+      // (blocked/ready)? Die bleiben bewusst sichtbar, auch wenn Shopify sie
+      // als 'fulfilled' führt (in Klärung / freigegeben).
+      const { data: flagRows } = await supabase
+        .from("pack_order_notes")
+        .select("order_name, flag")
+        .in("order_name", reopenedNames)
+        .not("flag", "is", null);
+      const flaggedNames = new Set((flagRows ?? []).map((r) => r.order_name));
+
       const fetched = await Promise.all(
         reopenedNames.map((n) => fetchOrderForPack(n).catch(() => null)),
       );
-      for (const o of fetched) if (o) orders.push(o);
+      for (const o of fetched) {
+        if (!o) continue;
+        // Nur wieder einblenden, wenn es WIRKLICH noch etwas zu tun gibt:
+        // nicht vollständig ausgeführt ODER bewusst per Flag freigegeben.
+        // Sonst rutschen längst versendete (in Shopify 'fulfilled' +
+        // geschlossene) Bestellungen zurück in die Liste, nur weil jemand ihre
+        // Pack-Seite geöffnet hat (Öffnen stößt updated_at an → 7-Tage-Fenster).
+        const stillOpen = o.displayFulfillmentStatus !== "FULFILLED";
+        if (stillOpen || flaggedNames.has(o.name)) orders.push(o);
+      }
     }
   } catch {
     // Reopened-Nachladung ist optional — bei Fehler bleibt die Hauptliste intakt
