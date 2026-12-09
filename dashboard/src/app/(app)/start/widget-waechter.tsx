@@ -90,8 +90,9 @@ export default function WaechterWidget({ staende, katalog, aktivStart, positione
     const bewegen = (ev: PointerEvent) => {
       if (!gezogen.current && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
       gezogen.current = true;
-      const x = Math.min(0.97, Math.max(0.03, (ev.clientX - box.left) / box.width));
-      const y = Math.min(0.95, Math.max(0.05, (ev.clientY - box.top) / box.height));
+      // gleiche Grenze wie beim Zeichnen → gespeicherte Position = sichtbare Position
+      const p = imFenster(ev.clientX - box.left, ev.clientY - box.top, id === "haupt" ? R_HAUPT : R_KNOTEN);
+      const x = p.x / box.width, y = p.y / box.height;
       setPositionen((p) => { const n = { ...p, [id]: { x, y } }; posRef.current = n; return n; });
     };
     const los = () => {
@@ -124,25 +125,31 @@ export default function WaechterWidget({ staende, katalog, aktivStart, positione
   const alarme = angehaengt.filter((s) => s.stufe === "rot" || s.stufe === "gelb").length;
 
   // Positionen: Mitte + Ellipse; Wächter gleichmäßig verteilt, oben beginnend
-  const ph = positionen.haupt;
-  const cx = ph ? ph.x * w : w / 2, cy = ph ? ph.y * h : h / 2;
-  // Knoten bleiben im Fenster: Abstand vom Rand ~ halbe Knotenbreite bzw. Beschriftungshöhe
   const klein = w < 620 || h < 340;
-  // Karten (≈ 210 × 120 px, klein ≈ 150 × 90) bleiben im Fenster
-  const rx = Math.max(60, Math.min(w * 0.36, w / 2 - (klein ? 78 : 98)));
   const haupt = Math.round(Math.max(84, Math.min(128, Math.min(w, h) * 0.34)));
+  // Bubbles liegen IMMER ganz im Fenster: Mittelpunkt mindestens Radius + Puls/Schatten/Hover-Zoom
+  // vom Rand entfernt – auch bei gespeicherten Positionen, nachdem das Fenster kleiner wurde.
+  // Ist das Fenster schmaler als eine Bubble, bleibt sie mittig.
+  const R_KNOTEN = (klein ? 140 : 176) / 2 + 14;
+  const R_HAUPT = haupt / 2 + 18;
+  const imFenster = (x: number, y: number, r: number) => ({
+    x: w <= 2 * r ? w / 2 : Math.min(w - r, Math.max(r, x)),
+    y: h <= 2 * r ? h / 2 : Math.min(h - r, Math.max(r, y)),
+  });
+  const ph = positionen.haupt;
+  const { x: cx, y: cy } = imFenster(ph ? ph.x * w : w / 2, ph ? ph.y * h : h / 2, R_HAUPT);
+  const rx = Math.max(60, Math.min(w * 0.36, w / 2 - R_KNOTEN));
   const n = Math.max(aktiv.length, 1);
   // Standard-Anordnung wie eine Mindmap: Karten abwechselnd rechts und links vom Hauptwächter,
   // je Seite gleichmäßig übereinander (keine Karte über/unter der Mitte → nichts überdeckt sich)
   const pos = (i: number) => {
     const eigen = positionen[aktiv[i]];
-    if (eigen) return { x: eigen.x * w, y: eigen.y * h };
+    if (eigen) return imFenster(eigen.x * w, eigen.y * h, R_KNOTEN);
     const rechts = i % 2 === 0;
     const proSeite = rechts ? Math.ceil(n / 2) : Math.floor(n / 2);
     const k = Math.floor(i / 2);
-    const rand = klein ? 76 : 96;
-    const y = proSeite <= 1 ? h / 2 : rand + (k * (h - 2 * rand)) / (proSeite - 1);
-    return { x: w / 2 + (rechts ? 1 : -1) * rx, y };
+    const y = proSeite <= 1 ? h / 2 : R_KNOTEN + (k * (h - 2 * R_KNOTEN)) / (proSeite - 1);
+    return imFenster(w / 2 + (rechts ? 1 : -1) * rx, y, R_KNOTEN);
   };
   const pfad = (p: { x: number; y: number }, i: number) => {
     const mx = (cx + p.x) / 2, my = (cy + p.y) / 2;
