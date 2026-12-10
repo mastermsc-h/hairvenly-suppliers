@@ -1379,14 +1379,22 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
 
   // 1b) Ratenzahlung (Ebru: alle offenen Rechnungen; andere Lieferanten: nur manuelle Positionen)
   const ratenPos = [...(roh.ratenPositionen ?? roh.manuellePositionen ?? []), ...nbPositionen].filter((p) => p.restUsd > 0.01);
-  for (const r of ratenplan(ratenPos, roh.letzteZahlung ?? {}, e, start, roh.verschiebungen?.raten, roh.ratenZahlTage)) {
+  const raten = ratenplan(ratenPos, roh.letzteZahlung ?? {}, e, start, roh.verschiebungen?.raten, roh.ratenZahlTage);
+  // „Rate 14/30“ zählte künftige Nachbestellungen mit (User 10.12.2026: „haben wir noch 30 Raten offen?“) →
+  // Nummer/Anzahl nur für heute offene Rechnungen + Ware in Produktion; danach „Rate für Nachbestellung“.
+  const istNachbestellung = (id: string) => id.startsWith("nb-");
+  const altBis = new Map<string, number>();
+  for (const r of raten) if (r.positionen.some((x) => !istNachbestellung(x.id))) altBis.set(r.lieferant, Math.max(altBis.get(r.lieferant) ?? 0, r.nr));
+  for (const r of raten) {
     const hinweis = terminHinweis(`${r.lieferant} Rate ${r.nr}`, { ...r.termin, datum: r.datum }, ende);
     if (hinweis) hinweise.push(hinweis);
+    const nAlt = altBis.get(r.lieferant) ?? 0;
+    const titel = r.nr <= nAlt ? `${r.lieferant} Rate ${r.nr}/${nAlt}` : `${r.lieferant} Rate ${r.nr} für Nachbestellungen`;
     ereignisse.push({
       datum: r.datum,
       betrag: -r2(r.usd / fx),
       art: "manuell",
-      label: `${r.lieferant} Rate ${r.nr}/${r.von} · ${r.usd.toLocaleString("de-DE", { maximumFractionDigits: 0 })} $ (${r.positionen.map((x) => (x.geschaetzt ? `≈ ${x.label}` : x.label)).join(", ")})`,
+      label: `${titel} · ${r.usd.toLocaleString("de-DE", { maximumFractionDigits: 0 })} $ (${r.positionen.map((x) => (x.geschaetzt ? `≈ ${x.label}` : x.label)).join(", ")})`,
       ...(r.positionen.some((x) => x.geschaetzt) ? { schaetzung: true } : {}),
       orderIds: r.positionen.map((x) => x.id),
       sofort: !r.termin.verschoben && r.datum <= start,

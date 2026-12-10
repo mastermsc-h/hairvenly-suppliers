@@ -591,6 +591,11 @@ check("Normale Einnahmen: Aktion außerhalb der Basis zählt nicht", L.normaleEi
 const nbFl = { basis: { ...nbBasis.basis, einnahmen: 91 * 7000 - 10 * 7000 * 0.5 } };
 check("Normale Einnahmen: Flaute-Tage im Basiszeitraum hochgerechnet", L.normaleEinnahmen(nbFl, { aktion: { ...bfAkt, mehrumsatzBrutto: 0.01, nachlauf: { aktiv: true, quelle: "", abschnitte: [{ von: "2026-11-01", bis: "2026-11-10", faktor: 0.5 }] } }, weitereAktionen: [] }).proTag, 7000);
 
+// User 10.12.2026: „Rate 14/30 — haben wir noch 30 Raten offen?“ → Anzahl nur für offene Rechnungen
+const rl = L.prognose(roh({ ratenPositionen: [{ id: "r1", label: "EHL1", lieferant: "Ebru (CN + TR)", datum: "2026-10-01", restUsd: 80000 }], letzteZahlung: { "Ebru (CN + TR)": "2026-10-10" }, ebruNachbestellung: { lieferant: "Ebru (CN + TR)", kgProMonatAuto: 60, usdProKgAuto: 1000, leadWochen: 2, kgVerbrauchMonat: 60, letzteBestellung: "2026-10-10" }, einfuhrAndere: [] }), { ...E0, horizontTage: 120, ebruNachbestellungenEinrechnen: true }).ereignisse.filter((x) => x.art === "manuell").map((x) => x.label.split(" · ")[0]);
+check("Raten: Nummer/Anzahl nur für offene Rechnungen", rl.slice(0, 2), ["Ebru (CN + TR) Rate 1/2", "Ebru (CN + TR) Rate 2/2"]);
+check("Raten: danach als Rate für Nachbestellungen", rl.slice(2).every((x) => /Rate \d+ für Nachbestellungen$/.test(x)) && rl.length > 2, true);
+
 // Defaults
 check("Defaults vollständig", Object.keys(L.mitDefaults({})).length, Object.keys(L.LIQ_DEFAULTS).length);
 
