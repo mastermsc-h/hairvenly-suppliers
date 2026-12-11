@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import MadeBy from "@/components/made-by";
 import { useActionState } from "react";
 import { login, type LoginState } from "@/lib/actions/auth";
 
@@ -8,7 +9,7 @@ export default function LoginPage() {
   const [state, action, pending] = useActionState<LoginState, FormData>(login, undefined);
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-neutral-50 px-4">
+    <main className="relative min-h-screen flex items-center justify-center bg-neutral-50 px-4">
       <form
         action={action}
         className="w-full max-w-sm bg-white rounded-2xl shadow-sm border border-neutral-200 p-8 space-y-5"
@@ -67,6 +68,7 @@ export default function LoginPage() {
           </Link>
         </p>
       </form>
+      <MadeBy className="absolute bottom-4 left-0 right-0 text-center" />
     </main>
   );
 }
