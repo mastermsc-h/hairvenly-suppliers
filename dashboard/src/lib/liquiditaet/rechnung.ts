@@ -695,8 +695,10 @@ export interface LiqRohdaten {
   nachbestellung: {
     /** Ø bestellte kg/Monat (letzte 3 Monate) — war zuletzt Black-Friday-Vorrat, nicht Verbrauch. */
     kgProMonatAuto: number;
-    /** Verkauf Russisch glatt laut Verkaufsanalyse (Ø 3 Monate); null = Sheet nicht erreichbar. */
+    /** Verkauf Russisch glatt laut Verkaufsanalyse (Ø 3 Monate, mit Aktion darin Ø 12 Monate); null = Sheet nicht erreichbar. */
     kgVerbrauchMonat: number | null;
+    /** Woher der Verbrauch kommt (Anzeige). */
+    verbrauchQuelle?: string;
     usdProKgAuto: number;
     leadWochen: number;
     /** Datum der letzten echten Amanda-Bestellung (Rhythmus der Nachbestellungen läuft ab hier). */
@@ -886,6 +888,8 @@ export interface PrognoseErgebnis {
   bedarf: { glatt: BedarfsPlan | null; wellig: BedarfsPlan | null } | null;
   /** Lagerbestand je Qualität mit den Nachbestellungen der Vorschau (null = Lagerbestand nicht geladen). */
   lager: { glatt: LagerProjektion | null; wellig: LagerProjektion | null };
+  /** Rechnungen künftiger Ebru-Nachbestellungen (USD, Rechnungstag). */
+  ebruNachbestellRechnungen: Array<{ datum: string; usd: number }>;
 }
 
 export interface Glaettung {
@@ -960,6 +964,8 @@ interface Plan {
   einnahmenKorrektur: Map<string, number>;
   bedarf: { glatt: BedarfsPlan | null; wellig: BedarfsPlan | null } | null;
   lager: { glatt: LagerProjektion | null; wellig: LagerProjektion | null };
+  /** Rechnungen künftiger Ebru-Nachbestellungen (für Schuldenstand über die Zeit). */
+  ebruNachbestellRechnungen: Array<{ datum: string; usd: number }>;
   eustAndereMonat: number;
   ustIstSchnitt: number | null;
 }
@@ -1518,7 +1524,7 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
   if (!e.ustBasisMonat && !hist.length) hinweise.push("Keine USt-Historie — Umsatzsteuer nicht eingerechnet (Basis in den Einstellungen setzen).");
   if (ustBasis !== 0) {
     let m = roh.steuern.ustErledigtBis ? naechsterMonat(roh.steuern.ustErledigtBis) : monatVon(start);
-    for (let i = 0; i < 24; i++, m = naechsterMonat(m)) {
+    for (let i = 0; i < 48; i++, m = naechsterMonat(m)) {
       const faellig = faelligkeit("ust_va", m);
       if (!faellig || faellig > ende) break;
       // Ebru einzeln geplant → deren EUSt steckt schon in eustProMonat, kein Ø obendrauf
@@ -1574,7 +1580,7 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
   if (roh.steuern.lstLetzte.length) {
     const lst = r2(roh.steuern.lstLetzte.reduce((s, x) => s + x, 0) / roh.steuern.lstLetzte.length);
     let m = roh.steuern.lstErledigtBis ? naechsterMonat(roh.steuern.lstErledigtBis) : monatVon(start);
-    for (let i = 0; i < 24; i++, m = naechsterMonat(m)) {
+    for (let i = 0; i < 48; i++, m = naechsterMonat(m)) {
       const faellig = faelligkeit("lst_anmeldung", m);
       if (!faellig || faellig > ende) break;
       const si = sollInfo(roh, `lst_anmeldung|${m}`);
@@ -1616,7 +1622,7 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
   const massgeblich = (art: Kurz, quartalsJahr: number, vorDatum: (d: string) => boolean) =>
     bescheide.filter((b) => b.jahr < quartalsJahr && vorDatum(b.datum) && neuVz(b, art) !== null).sort((a, b) => a.jahr - b.jahr || a.datum.localeCompare(b.datum)).at(-1) ?? null;
   const nachgefordert = new Map<LiqSteuerNachzahlung, Record<Kurz, number>>(bescheide.map((b) => [b, { est: 0, gewst: 0 }]));
-  for (const jahr of [sy, sy + 1, sy + 2]) {
+  for (const jahr of [sy, sy + 1, sy + 2, sy + 3]) {
     for (let q = 1; q <= 4; q++) {
       for (const [art, betrag, name] of [
         ["est_vz", roh.steuern.estLetzte, "ESt-Vorauszahlung"],
@@ -1724,7 +1730,7 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
 
   // Innerhalb eines Tages: Eingänge vor Ausgängen, sonst stabil
   ereignisse.sort((a, b) => a.datum.localeCompare(b.datum) || Math.sign(b.betrag) - Math.sign(a.betrag));
-  return { start, ende, fx, fxQuelle, ereignisse, ustBasis, eustAndereMonat, ustIstSchnitt, bestellInfo, hinweise, nachbestellKgMonat, ebruNachbestellKgMonat, einfuhrAndere, vermutungen, einnahmenKorrektur, bedarf, lager };
+  return { start, ende, fx, fxQuelle, ereignisse, ustBasis, eustAndereMonat, ustIstSchnitt, bestellInfo, hinweise, nachbestellKgMonat, ebruNachbestellKgMonat, einfuhrAndere, vermutungen, einnahmenKorrektur, bedarf, lager, ebruNachbestellRechnungen: nbPositionen.map((x) => ({ datum: x.datum, usd: x.restUsd })) };
 }
 
 function simuliere(
@@ -1943,5 +1949,6 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
     glaettung,
     bedarf: plan.bedarf,
     lager: plan.lager,
+    ebruNachbestellRechnungen: plan.ebruNachbestellRechnungen,
   };
 }

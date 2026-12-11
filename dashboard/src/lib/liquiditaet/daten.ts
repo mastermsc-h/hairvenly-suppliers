@@ -44,19 +44,19 @@ type Sb = ReturnType<typeof createServiceClient>;
  * 1 h zwischengespeichert — die Bestellliste soll nicht bei jedem Aufruf das Sheet lesen.
  */
 const verbrauchKgMonat = unstable_cache(
-  async (): Promise<{ glatt: number | null; wellig: number | null }> => {
+  async (): Promise<{ glatt: number | null; wellig: number | null; glatt12: number | null; wellig12: number | null }> => {
     try {
       const { rows } = await readVerkaufsanalyse();
-      const kg = (q: string) => {
+      const kg = (q: string, f: "avg3mKg" | "avg12mKg") => {
         const r = rows.find((x) => x.quality === q && x.isSummary);
-        return r && r.avg3mKg > 0 ? Math.round(r.avg3mKg * 10) / 10 : null;
+        return r && r[f] > 0 ? Math.round(r[f] * 10) / 10 : null;
       };
-      return { glatt: kg("Russisch Glatt"), wellig: kg("Usbekisch Wellig") };
+      return { glatt: kg("Russisch Glatt", "avg3mKg"), wellig: kg("Usbekisch Wellig", "avg3mKg"), glatt12: kg("Russisch Glatt", "avg12mKg"), wellig12: kg("Usbekisch Wellig", "avg12mKg") };
     } catch {
-      return { glatt: null, wellig: null };
+      return { glatt: null, wellig: null, glatt12: null, wellig12: null };
     }
   },
-  ["liquiditaet-verbrauch-glatt-wellig"],
+  ["liquiditaet-verbrauch-glatt-wellig-12m"],
   { revalidate: 3600 }
 );
 
@@ -283,8 +283,16 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
     .sort((a, b) => (a.eta ?? "").localeCompare(b.eta ?? ""));
 
   // ── Ratenzahlung: Ebru komplett, sonst nur manuelle Positionen ──
+  const einst = await ladeEinstellungen(sb);
+  // Verbrauch: Ø 3 Monate — liegt darin eine Aktion (Black Friday), ist er aufgebläht (11.12.2026: glatt 40,2 statt
+  // ~30, wellig 68 statt ~60 kg) und die Vorschau bestellt dauerhaft zu viel nach → dann der kleinere Wert aus Ø 3 / Ø 12 M.
+  const aktionKuerzlich = [einst.aktion, ...(einst.weitereAktionen ?? [])].some((a) => !!a && a.mehrumsatzBrutto > 0 && a.von <= heute && a.bis >= plusTage(heute, -90));
+  const verbrauchWahl = (m3: number | null, m12: number | null) => (m3 == null ? m12 : aktionKuerzlich && m12 != null ? Math.min(m3, m12) : m3);
+  const vGlatt = verbrauchWahl(verbrauch.glatt, verbrauch.glatt12);
+  const vWellig = verbrauchWahl(verbrauch.wellig, verbrauch.wellig12);
+  const verbrauchQuelle = aktionKuerzlich && ((vGlatt ?? 0) < (verbrauch.glatt ?? 0) || (vWellig ?? 0) < (verbrauch.wellig ?? 0)) ? "Ø 12 Monate (im Ø 3 Monate steckt eine Aktion)" : "Ø 3 Monate";
   const [{ ratenPositionen, letzteZahlung, ratenZahlTage, ratenKommendUsd, lieferungen, ebruNachbestellung }, verschiebungen] = await Promise.all([
-    ladeRatenDaten(sb, await ladeEinstellungen(sb)),
+    ladeRatenDaten(sb, einst),
     ladeVerschiebungen(sb),
   ]);
   // Ebru-Lieferungen: Einfuhrabgaben bis zur Ankunft bzw. bis die eingetragene Rechnung abgebucht ist
@@ -386,7 +394,7 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
     ratenKommendUsd,
     einfuhrAndere,
     // Nachbestellen nach Verbrauch (User 12.11.2026): Ebru-Ware = Usbekisch wellig
-    ebruNachbestellung: ebruNachbestellung && { ...ebruNachbestellung, kgVerbrauchMonat: verbrauch.wellig },
+    ebruNachbestellung: ebruNachbestellung && { ...ebruNachbestellung, kgVerbrauchMonat: vWellig },
     zollBuchungen,
     zahlungenUnterwegs,
     verschiebungen,
@@ -418,7 +426,8 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
     },
     nachbestellung: {
       kgProMonatAuto: Math.round((kg90 / 3) * 10) / 10,
-      kgVerbrauchMonat: verbrauch.glatt,
+      kgVerbrauchMonat: vGlatt,
+      verbrauchQuelle,
       usdProKgAuto: kgPreis > 0 ? Math.round(mitPreis.reduce((s, h) => s + Number(h.invoice_total), 0) / kgPreis) : 0,
       leadWochen,
       letzteBestellung: hist.map((h) => String(h.order_date ?? "").slice(0, 10)).filter(Boolean).sort().at(-1) ?? null,

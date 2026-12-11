@@ -13,6 +13,7 @@ import EinfuhrRechnung from "./einfuhr-rechnung";
 import ZahlTermin, { type TerminEntwurf } from "./zahl-termin";
 import { saveLiquiditaetEinstellungen, setZahlTermin } from "@/lib/actions/liquiditaet";
 import type { VorschauVergleich } from "@/lib/liquiditaet/vergleich";
+import { schuldenAbbau, type SchuldenPfad } from "@/lib/liquiditaet/schuldenabbau";
 
 type VerbrauchWerte = { avg12mKg: number; avg3mKg: number; d30Kg: number; avg3mEur: number } | null;
 export type Verbrauch = { glatt: VerbrauchWerte; wellig: VerbrauchWerte; stand: string | null };
@@ -842,6 +843,8 @@ export default function Liquiditaet({
         </p>
       </Card>
 
+      <SchuldenAbbauKarte roh={rohMitEntwurf} e={e} sz={sz} />
+
       {/* Bestellungen */}
       <Card title={`Amanda-Bestellungen — offen ${eur(offenAmanda)} + Einfuhrabgaben ${eur(einfuhrSumme)}`} accent="border-l-violet-500">
         <div className="overflow-x-auto">
@@ -1442,6 +1445,100 @@ function aktionAbschnitte(a: LiqAktion): Array<[string, string]> {
   return out;
 }
 
+/**
+ * Schuldenabbau (User 11.12.2026: „Komme ich jemals aus den Schulden und Steuernachzahlungen raus?“):
+ * 3 Jahre, Monatsende: Konto − Lieferantenschulden − offene Steuernachzahlungen = Netto. Zwei Wege.
+ */
+function SchuldenAbbauKarte({ roh, e, sz }: { roh: LiqRohdaten; e: LiqEinstellungen; sz: LiqSzenario }) {
+  const r = useMemo(() => schuldenAbbau(roh, e, sz), [roh, e, sz]);
+  const mon = (m: string) => `${MONATE[Number(m.slice(5, 7)) - 1]} ${m.slice(2, 4)}`;
+  const daten = r.geplant.monate.map((g, i) => ({ monat: g.monat, geplant: g.netto, noetig: r.noetigstes.monate[i]?.netto, g, n: r.noetigstes.monate[i] }));
+  const frei = (pf: SchuldenPfad) => (pf.freiAb ? <b className="text-emerald-700">{mon(pf.freiAb)}</b> : <b className="text-red-700">nicht in 3 Jahren</b>);
+  const zeilen = (pf: SchuldenPfad) => [pf.heute, ...[12, 24, 35].map((i) => pf.monate[i]).filter(Boolean)];
+  const k = (n: number) => `${Math.round(n / 1000).toLocaleString("de-DE")}k`;
+  const tabelle = (titel: string, pf: SchuldenPfad) => (
+    <div className="min-w-0 flex-1">
+      <div className="mb-1 text-xs font-semibold text-neutral-700">{titel}: schuldenfrei ab {frei(pf)}</div>
+      <table className="w-full text-xs tabular-nums">
+        <thead>
+          <tr className="text-neutral-400">
+            <th className="text-left font-normal"></th>
+            {zeilen(pf).map((z) => <th key={z.monat} className="text-right font-normal">{z.monat === "heute" ? "heute" : mon(z.monat)}</th>)}
+          </tr>
+        </thead>
+        <tbody className="text-neutral-700">
+          {([["Konto", "konto", 1], ["Lieferanten", "lieferanten", -1], ["Steuer-Nachz.", "steuern", -1]] as const).map(([name, key, vz]) => (
+            <tr key={key}>
+              <td className="pr-2 text-neutral-500">{name}</td>
+              {zeilen(pf).map((z) => <td key={z.monat} className="text-right">{vz < 0 && z[key] > 0 ? "−" : ""}{k(Math.abs(z[key]))}</td>)}
+            </tr>
+          ))}
+          <tr className="border-t border-neutral-200 font-semibold">
+            <td className="pr-2">Netto</td>
+            {zeilen(pf).map((z) => <td key={z.monat} className={`text-right ${z.netto < 0 ? "text-red-700" : "text-emerald-700"}`}>{k(z.netto)}</td>)}
+          </tr>
+          <tr className="text-neutral-400">
+            <td className="pr-2">Lagerwert</td>
+            {zeilen(pf).map((z) => <td key={z.monat} className="text-right">{k(z.lagerwert)}</td>)}
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  );
+  return (
+    <Card title="Schuldenabbau — wann seid ihr raus?" accent="border-l-emerald-600">
+      <p className="mb-3 text-sm text-neutral-600">
+        Netto = Konto − offene Lieferantenschulden (Amanda, Ebru) − noch offene Steuernachzahlungen, jeweils am Monatsende. Ab dem Monat, in dem Netto dauerhaft über 0 bleibt,
+        könntet ihr alles bezahlen. Wie eingestellt: {frei(r.geplant)} · nur das Nötigste nachbestellen: {frei(r.noetigstes)}.
+      </p>
+      <div style={{ width: "100%", height: 240 }}>
+        <ResponsiveContainer>
+          <ComposedChart data={daten} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
+            <CartesianGrid stroke="#f3f4f6" />
+            <XAxis dataKey="monat" tick={{ fontSize: 11, fill: "#737373" }} tickFormatter={mon} minTickGap={20} />
+            <YAxis tick={{ fontSize: 11, fill: "#737373" }} tickFormatter={(v) => `${Math.round(v / 1000)}k`} width={48} />
+            <ReferenceLine y={0} stroke="#dc2626" strokeWidth={1.5} />
+            <Tooltip
+              content={({ active, payload }) => {
+                if (!active || !payload?.length) return null;
+                const d = payload[0].payload as (typeof daten)[number];
+                const z = (t: string, x: typeof d.g | undefined) =>
+                  x && (
+                    <div>
+                      <b>{t}</b>: Konto {eur(x.konto)} − Lieferanten {eur(x.lieferanten)} − Steuern {eur(x.steuern)} = <b>{eur(x.netto)}</b> · Lager {eur(x.lagerwert)}
+                    </div>
+                  );
+                return (
+                  <div className="max-w-md space-y-1 rounded-lg border border-neutral-200 bg-white px-3 py-2 text-xs shadow-sm">
+                    <div className="font-semibold">Ende {mon(d.monat)}</div>
+                    {z("Wie eingestellt", d.g)}
+                    {z("Nur das Nötigste", d.n)}
+                  </div>
+                );
+              }}
+            />
+            <Line type="monotone" dataKey="geplant" name="Wie eingestellt" stroke="#2563eb" strokeWidth={2} dot={false} isAnimationActive={false} />
+            <Line type="monotone" dataKey="noetig" name="Nur das Nötigste" stroke="#059669" strokeWidth={2} strokeDasharray="6 3" dot={false} isAnimationActive={false} />
+          </ComposedChart>
+        </ResponsiveContainer>
+      </div>
+      <div className="mt-1 flex flex-wrap gap-x-4 text-xs text-neutral-500">
+        <span className="inline-flex items-center gap-1"><span className="inline-block h-0.5 w-5 bg-blue-600" /> Wie eingestellt (Nachbestellung laut „Nachbestellen pro Monat“)</span>
+        <span className="inline-flex items-center gap-1"><span className="inline-block h-0.5 w-5 border-t-2 border-dashed border-emerald-600" /> Nur das Nötigste (Lager auf {sz.zielMonate} Monate abbauen)</span>
+      </div>
+      <div className="mt-4 flex flex-col gap-4 md:flex-row">
+        {tabelle("Wie eingestellt", r.geplant)}
+        {tabelle("Nur das Nötigste", r.noetigstes)}
+      </div>
+      <p className="mt-3 text-xs text-neutral-400">
+        Annahmen: Einnahmen und laufende Kosten bleiben auf dem heutigen Ø, Ebru-Raten nach eurer Regel ({e.ratenLieferanten[0] ? `${Math.round(e.ratenLieferanten[0].rateUsd / 1000)}k $ alle ${e.ratenLieferanten[0].abstandTage} Tage` : "—"}),
+        Steuern wie in der Vorschau (Nachzahlungen + angehobene Vorauszahlungen). Lagerwert = verkaufbares Lager zum Einkaufspreis, Ladenhüter nicht mitgezählt — er ist Vermögen, aber kein Geld.
+        Kein Wachstum, keine neuen Aktionen über die eingetragenen hinaus.
+      </p>
+    </Card>
+  );
+}
+
 /** „Seit … geändert“: Vergleich mit dem letzten gespeicherten Stand der Vorschau (vor heute). */
 function VergleichBox({ v }: { v: VorschauVergleich | { erster: true } }) {
   const [offen, setOffen] = useState(false);
@@ -1610,6 +1707,7 @@ function NachbestellLeiste({
         <span className="ml-2 text-neutral-700">Ebru</span>
         {feld(e.ebruNachbestellKgMonat, verbrauchWellig, (v) => set("ebruNachbestellKgMonat", v))}
         <span className="text-neutral-500">kg (Verbrauch {kg(verbrauchWellig)})</span>
+        {roh.nachbestellung.verbrauchQuelle && <span className="text-neutral-400">· Verbrauch = {roh.nachbestellung.verbrauchQuelle}</span>}
         {(e.nachbestellKgMonat !== null || e.ebruNachbestellKgMonat !== null) && (
           <button
             onClick={() => {
