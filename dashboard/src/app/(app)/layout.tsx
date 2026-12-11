@@ -1,5 +1,4 @@
 import HiSchweber from "@/components/hi/hi-schweber";
-import MadeBy from "@/components/made-by";
 import Link from "next/link";
 import { requireProfile, hasFeature } from "@/lib/auth";
 import { signOut } from "@/lib/actions/auth";
@@ -358,7 +357,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <LogOut size={16} /> {t(locale, "nav.logout")}
           </button>
         </form>
-        <MadeBy label={t(locale, "footer.made_by")} className="px-2 pt-3" />
       </div>
     </>
   );
