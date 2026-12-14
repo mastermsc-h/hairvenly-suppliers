@@ -493,6 +493,28 @@ export default function Liquiditaet({
           <span className="font-semibold tabular-nums">{eur(b.saldo)} <span className="text-xs font-normal text-neutral-400">Stand {deDate(b.stand)}</span></span>
         </div>
       ))}
+      {(p.vorgemerkt?.length ?? 0) > 0 && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/40 px-4 py-2 text-sm">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <span className="text-neutral-700">
+              Vorgemerkt bei der Bank{" "}
+              <span className="text-xs text-neutral-400">(noch nicht gebucht — Steuern &amp; Einfuhrabgaben zählen mit dem echten Betrag statt der Schätzung)</span>
+            </span>
+            <span className="font-semibold tabular-nums">{eur((p.vorgemerkt ?? []).reduce((s, v) => s + v.betrag, 0))}</span>
+          </div>
+          <ul className="mt-1 space-y-0.5 text-xs">
+            {(p.vorgemerkt ?? []).map((v, i) => (
+              <li key={i} className="flex flex-wrap justify-between gap-x-3">
+                <span>
+                  <span className="tabular-nums text-neutral-500">{deDate(v.datum)}</span> {v.name || "—"}{" "}
+                  <span className={v.behandlung === "im_schnitt" ? "text-neutral-400" : "text-amber-800"}>· {v.text}</span>
+                </span>
+                <span className="tabular-nums">{eur(v.betrag)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Verlauf */}
       <Card title="Kontostand-Verlauf" accent="border-l-blue-500">

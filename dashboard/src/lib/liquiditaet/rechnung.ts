@@ -445,6 +445,22 @@ export function einfuhrZahlungen(
   return out;
 }
 
+/** Vorgemerkter (noch nicht gebuchter) Umsatz eines Geschäftskontos (FinTS), schon kategorisiert. */
+export interface LiqVorgemerkt {
+  datum: string;
+  betrag: number; // + Eingang, − Ausgang
+  name: string;
+  zweck: string | null;
+  kategorie: string;
+}
+
+/** Wie ein vorgemerkter Umsatz in der Vorschau zählt (Anzeige). */
+export interface VorgemerktInfo extends LiqVorgemerkt {
+  behandlung: "ersetzt" | "eingerechnet" | "im_schnitt";
+  /** Klartext: was ersetzt wurde bzw. warum er nicht extra zählt. */
+  text: string;
+}
+
 /** Abbuchung eines Verzollers (DHL Express: ZIT-Rechnung, Carl Ungewitter: RG.-Nr.), noch keiner Bestellung zugeordnet. */
 export interface ZollBuchung {
   datum: string;
@@ -667,8 +683,10 @@ export interface LiqRohdaten {
   einfuhrAndere?: LiqEinfuhrPosten[];
   /** Bestellrhythmus Ebru (für die Nachbestell-Schätzung). */
   ebruNachbestellung?: { lieferant: string; kgProMonatAuto: number; usdProKgAuto: number; leadWochen: number; kgVerbrauchMonat?: number | null; letzteBestellung?: string | null } | null;
-  /** Abbuchungen von DHL (ZIT) / Ungewitter, deren Nummer an keiner Bestellung steht. */
+  /** Abbuchungen von DHL (ZIT) / Ungewitter, deren Nummer an keiner Bestellung steht (inkl. vorgemerkter). */
   zollBuchungen?: ZollBuchung[];
+  /** Vorgemerkte, noch nicht gebuchte Umsätze der Geschäftskonten (FinTS) — ersetzen passende Schätzungen. */
+  vorgemerkt?: LiqVorgemerkt[];
   /** An Bestellungen eingetragene Lieferanten-Zahlungen, die noch nicht auf dem Konto stehen. */
   zahlungenUnterwegs?: ZahlungUnterwegs[];
   verschiebungen?: LiqVerschiebungen;
@@ -809,6 +827,8 @@ export interface Ereignis {
   sofort?: boolean; // eigentlich schon fällig
   /** Termin wurde von Hand verschoben. */
   verschoben?: boolean;
+  /** Echter Betrag aus einer Vormerkung der Bank (noch nicht gebucht). */
+  vorgemerkt?: boolean;
   /** Ratenzahlung: an welchen Lieferanten. */
   ratenLieferant?: string;
   /** Rate eines Lieferanten: Termin + Schlüssel zum Verschieben. */
@@ -862,6 +882,8 @@ export interface Teilung {
 
 export interface PrognoseErgebnis {
   start: string;
+  /** Vorgemerkte Umsätze der Bank und wie sie zählen (ersetzt Schätzung / eingerechnet / steckt im Ø). */
+  vorgemerkt?: VorgemerktInfo[];
   fx: number;
   fxQuelle: "auto" | "manuell" | "standard";
   einnahmenProTag: number;
@@ -948,6 +970,9 @@ export const AMANDA_ZOLL_NACHLAUF_TAGE = 45;
 export const STATUS_NACHTRAG_TAGE = 2;
 /** Ebru: Rechnung des Verzollers (Carl Ungewitter) ~2–3 Tage nach Versand. */
 export const ZOLL_NACH_VERSAND_TAGE = 3;
+/** Vorgemerkte Steuer-Abbuchung ersetzt die Schätzung derselben Steuer, die höchstens so viele Tage entfernt liegt
+ *  (Lohnsteuer fällig am 10., Lastschrift mit Schonfrist oft erst am 13.–15.). */
+export const VORGEMERKT_FENSTER = 15;
 const SOFORT_STATUS = ["ready_to_ship", "shipped", "in_customs", ...WARE_DA];
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -985,6 +1010,7 @@ interface Plan {
   ebruNachbestellRechnungen: Array<{ datum: string; usd: number }>;
   eustAndereMonat: number;
   ustIstSchnitt: number | null;
+  vorgemerkt: VorgemerktInfo[];
 }
 
 export interface Rate {
@@ -1268,6 +1294,35 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
       orderId: z.orderId,
       ...(z.art === "raten" ? { ratenLieferant: z.lieferant } : {}),
       unterwegs: true,
+    });
+  }
+
+  // 0b) Vorgemerkte Verzoller-Abbuchungen (DHL/Ungewitter): echter Betrag als Zahlung. Die passende Schätzung
+  //     ist schon raus — sie stecken in zollBuchungen (→ zollVermutungen) bzw. die ZIT-Nummer in einfuhrZahlung.
+  const vorgemerktInfo: VorgemerktInfo[] = [];
+  const zollVm = (roh.vorgemerkt ?? []).filter((v) => v.kategorie === "st_eust" && v.betrag < 0);
+  for (const v of zollVm) {
+    const datum = amStart(v.datum);
+    if (datum > ende) continue;
+    const nr = [...new Set(nurZeichen(v.zweck ?? "").match(/ZIT\d{5,}/g) ?? [])];
+    const zn = nurZeichen(v.zweck ?? "");
+    const fuer = [...new Set([
+      ...[...vermutungen.entries()].filter(([, vm]) => vm.teile?.some((t) => t.datum === v.datum && Math.abs(t.betragEur + v.betrag) < 0.01)).map(([id]) => id),
+      // ZIT-/Rechnungsnummer an der Bestellung eingetragen → einfuhrZahlung hat die Vormerkung schon als bezahlt gezählt
+      ...[...roh.bestellungen, ...(roh.einfuhrAndere ?? [])].filter((b) => rechnungsNummern(b.einfuhrRechnung).some((x) => zn.includes(x))).map((b) => b.id),
+    ])];
+    ereignisse.push({
+      datum,
+      betrag: r2(v.betrag),
+      art: "einfuhr",
+      label: `${v.name || "Verzoller"}${nr.length ? ` ${nr.join(", ")}` : ""} · vorgemerkt`,
+      vorgemerkt: true,
+    });
+    eustProMonat[monatVon(datum)] = (eustProMonat[monatVon(datum)] ?? 0) - v.betrag;
+    vorgemerktInfo.push({
+      ...v,
+      behandlung: fuer.length ? "ersetzt" : "eingerechnet",
+      text: fuer.length ? `ersetzt die geschätzten Einfuhrabgaben (${fuer.length === 1 ? "1 Lieferung" : `${fuer.length} Lieferungen`})` : "als Einfuhrabgabe eingerechnet",
     });
   }
 
@@ -1745,9 +1800,52 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
     }
   }
 
+  // 7) Vorgemerkte Finanzamt-/Steuer-Abbuchungen: echter Betrag statt Schätzung. Ersetzt wird die zeitlich
+  //    nächste Schätzung derselben Steuer (±VORGEMERKT_FENSTER Tage); ohne passende Schätzung zählt die Vormerkung
+  //    zusätzlich (Geld geht ab, das die Vorschau sonst nicht kennt). Alles andere steckt schon im Ø.
+  const STEUER_VON: Record<string, Ereignis["steuer"]> = { st_ust: "ust", st_lohnsteuer: "lst", st_est: "est", st_gewst: "gewst" };
+  for (const v of roh.vorgemerkt ?? []) {
+    if (v.kategorie === "st_eust" && v.betrag < 0) continue; // oben (0b)
+    const datum = amStart(v.datum);
+    if (v.kategorie.startsWith("st_")) {
+      if (datum > ende) continue;
+      const steuer = STEUER_VON[v.kategorie];
+      const kandidaten = ereignisse
+        .map((x, i) => ({ x, i, abstand: Math.abs(tageZwischen(x.datum, datum)) }))
+        .filter(({ x, abstand }) => x.art === "steuer" && !x.vorgemerkt && steuer && x.steuer === steuer && abstand <= VORGEMERKT_FENSTER)
+        .sort((a, b) => a.abstand - b.abstand);
+      const ersetzt = kandidaten[0]?.x ?? null;
+      if (ersetzt) ereignisse.splice(kandidaten[0].i, 1);
+      ereignisse.push({
+        datum,
+        betrag: r2(v.betrag),
+        art: "steuer",
+        label: `${ersetzt ? ersetzt.label.replace(/\s*\(.*\)$/, "") : v.name || "Finanzamt"} · vorgemerkt`,
+        steuer,
+        vorgemerkt: true,
+        rechnung: [
+          { text: `Von der Bank vorgemerkt${v.zweck ? `: ${v.zweck.slice(0, 80)}` : ""}`, betrag: r2(-v.betrag) },
+          ...(ersetzt ? [{ text: `statt geschätzt (${ersetzt.label})`, betrag: r2(-ersetzt.betrag) }] : []),
+        ],
+      });
+      vorgemerktInfo.push({
+        ...v,
+        behandlung: ersetzt ? "ersetzt" : "eingerechnet",
+        text: ersetzt ? `ersetzt „${ersetzt.label}“ (geschätzt ${Math.round(-ersetzt.betrag).toLocaleString("de-DE")} €)` : "zusätzlich eingerechnet (keine passende Schätzung)",
+      });
+      continue;
+    }
+    const grund = v.kategorie === "aus_wareneinkauf"
+      ? "läuft über die Bestellung / Rate"
+      : v.betrag > 0
+        ? "steckt im Ø Einnahmen"
+        : "steckt im Ø laufende Abgänge";
+    vorgemerktInfo.push({ ...v, behandlung: "im_schnitt", text: grund });
+  }
+
   // Innerhalb eines Tages: Eingänge vor Ausgängen, sonst stabil
   ereignisse.sort((a, b) => a.datum.localeCompare(b.datum) || Math.sign(b.betrag) - Math.sign(a.betrag));
-  return { start, ende, fx, fxQuelle, ereignisse, ustBasis, eustAndereMonat, ustIstSchnitt, bestellInfo, hinweise, nachbestellKgMonat, ebruNachbestellKgMonat, einfuhrAndere, vermutungen, einnahmenKorrektur, bedarf, lager, ebruNachbestellRechnungen: nbPositionen.map((x) => ({ datum: x.datum, usd: x.restUsd })) };
+  return { start, ende, fx, fxQuelle, ereignisse, vorgemerkt: vorgemerktInfo, ustBasis, eustAndereMonat, ustIstSchnitt, bestellInfo, hinweise, nachbestellKgMonat, ebruNachbestellKgMonat, einfuhrAndere, vermutungen, einnahmenKorrektur, bedarf, lager, ebruNachbestellRechnungen: nbPositionen.map((x) => ({ datum: x.datum, usd: x.restUsd })) };
 }
 
 function simuliere(
@@ -2056,5 +2154,6 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
     bedarf: plan.bedarf,
     lager: plan.lager,
     ebruNachbestellRechnungen: plan.ebruNachbestellRechnungen,
+    vorgemerkt: plan.vorgemerkt,
   };
 }

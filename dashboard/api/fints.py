@@ -59,6 +59,8 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 log = logging.getLogger("fints-cloud")
 # python-fints loggt Nachrichteninhalte nur auf DEBUG — nie aktivieren.
 logging.getLogger("fints").setLevel(logging.WARNING)
+# mt940 loggt bei unlesbaren Zeilen (z.B. vorgemerkte Umsätze) Inhalte auf INFO — nie ins Vercel-Log.
+logging.getLogger("mt940").setLevel(logging.WARNING)
 
 AUTH_CODES = {"9340", "9910", "9930", "9931", "9941", "9942", "9943", "9944", "9945", "9946", "9947", "9948", "9951"}
 AUTH_WORDS = ("pin", "kennung", "anmelde", "gesperrt", "legitimation", "zugang", "benutzer")
@@ -154,9 +156,9 @@ def post_dashboard(payload: dict) -> dict | None:
     return None
 
 
-def send(rows: list[dict], status: dict, balances: list[dict]) -> dict | None:
-    """Umsätze + Salden + Status ans Dashboard, dann Abgleich zu Ende bringen (wie Mac-Worker)."""
-    res = post_dashboard({"status": status, "transactions": rows, "balances": balances})
+def send(rows: list[dict], status: dict, balances: list[dict], pending: dict | None = None) -> dict | None:
+    """Umsätze + Salden + Status (+ vorgemerkte je Konto) ans Dashboard, dann Abgleich zu Ende bringen (wie Mac-Worker)."""
+    res = post_dashboard({"status": status, "transactions": rows, "balances": balances, "pending": pending or {}})
     if res is None:
         return None
     m = dict(res.get("matching") or {})
@@ -357,7 +359,43 @@ def fetch_balances(client, p: dict, accounts: list) -> list[dict]:
     return out
 
 
-def fetch(p: dict, row: dict, responses: BankResponses, wait_until: float | None) -> tuple[list[dict], list[dict]]:
+def get_transactions_split(client, acc, start, end):
+    """Wie client.get_transactions (gleiche HKKAZ-Anfrage), aber gebuchte und vorgemerkte Umsätze
+    getrennt: {"booked": [...], "pending": [...]} — oder NeedTANResponse (resolve_tan setzt fort und
+    liefert dann das Ergebnis dieses Verarbeiters). Vorgemerkte Umsätze stehen im MT942-Teil der
+    Antwort (statement_pending), den python-fints sonst verwirft. Ein Fehler beim Lesen dieses Teils
+    darf den normalen Abruf nie stören → dann einfach keine vorgemerkten."""
+    from fints.exceptions import FinTSUnsupportedOperation
+    from fints.segments.statement import HKKAZ5, HKKAZ6, HKKAZ7
+    from fints.utils import mt940_to_array
+    try:
+        hkkaz = client._find_highest_supported_command(HKKAZ5, HKKAZ6, HKKAZ7)
+    except FinTSUnsupportedOperation:
+        return {"booked": client.get_transactions(acc, start, end), "pending": None}
+
+    def verarbeite(responses):
+        booked = mt940_to_array("".join(seg.statement_booked.decode("iso-8859-1") for seg in responses))
+        try:
+            roh = "".join(seg.statement_pending.decode("iso-8859-1") for seg in responses if seg.statement_pending)
+            pending = mt940_to_array(roh) if roh.strip() else []
+        except Exception as e:  # nie den Umsatzabruf gefährden
+            log.warning("Vorgemerkte Umsätze nicht lesbar (%s) — übersprungen", type(e).__name__)
+            pending = None
+        return {"booked": booked, "pending": pending}
+
+    with client._get_dialog() as dialog:
+        return client._fetch_with_touchdowns(
+            dialog,
+            lambda touchdown: hkkaz(
+                account=hkkaz._fields["account"].type.from_sepa_account(acc),
+                all_accounts=False, date_start=start, date_end=end, touchdown_point=touchdown,
+            ),
+            verarbeite,
+            "HIKAZ",
+        )
+
+
+def fetch(p: dict, row: dict, responses: BankResponses, wait_until: float | None) -> tuple[list[dict], list[dict], dict]:
     state = base64.b64decode(row["state_b64"]) if row.get("state_b64") else None
     client = make_client(p, state, responses)
     if not client.get_current_tan_mechanism():
@@ -376,6 +414,8 @@ def fetch(p: dict, row: dict, responses: BankResponses, wait_until: float | None
 
     rows: list[dict] = []
     balances: list[dict] = []
+    # Vorgemerkte je Konto (nur Konten, deren vorgemerkter Teil lesbar war → Ingest ersetzt deren Liste)
+    pending: dict[str, list[dict]] = {}
     umsaetze_fertig = False
     try:
         with client:
@@ -386,16 +426,21 @@ def fetch(p: dict, row: dict, responses: BankResponses, wait_until: float | None
             if ibans and not chosen:
                 log.warning("%s: konfigurierte IBANs nicht im Zugang gefunden", p["name"])
             for acc in chosen:
-                res = resolve_tan(client, client.get_transactions(acc, start, today), wait_until)
-                mapped = [m for m in (map_transaction(t, acc.iban) for t in (res or [])) if m]
-                log.info("%s …%s: %d Umsätze seit %s", p["name"], acc.iban[-4:], len(mapped), start.isoformat())
+                res = resolve_tan(client, get_transactions_split(client, acc, start, today), wait_until)
+                res = res or {"booked": [], "pending": None}
+                mapped = [m for m in (map_transaction(t, acc.iban) for t in (res.get("booked") or [])) if m]
+                vm = None if res.get("pending") is None else [m for m in (map_transaction(t, acc.iban) for t in res["pending"]) if m]
+                log.info("%s …%s: %d Umsätze seit %s, %s vorgemerkt", p["name"], acc.iban[-4:], len(mapped), start.isoformat(),
+                         "?" if vm is None else len(vm))
                 rows.extend(mapped)
+                if vm is not None and acc.iban:
+                    pending[acc.iban] = vm
             umsaetze_fertig = True
             balances = fetch_balances(client, p, chosen)
     except Exception as e:
         if umsaetze_fertig and not any(isinstance(x, (NeedsTan, TanTimeout)) for x in (e, e.__context__)):
             log.warning("%s: Fehler nach dem Umsatzabruf ignoriert (%s: %s)", p["name"], type(e).__name__, e)
-            return rows, balances
+            return rows, balances, pending
         if isinstance(e, NeedsTan) or isinstance(e.__context__, NeedsTan):
             raise NeedsTan() from None
         if isinstance(e, TanTimeout) or isinstance(e.__context__, TanTimeout):
@@ -408,7 +453,7 @@ def fetch(p: dict, row: dict, responses: BankResponses, wait_until: float | None
             save_row(p["key"], state_b64=base64.b64encode(client.deconstruct(including_private=True)).decode())
         except Exception as e:
             log.warning("Zustand nicht gespeichert: %s", e)
-    return rows, balances
+    return rows, balances, pending
 
 
 def paypal_balance() -> dict | None:
@@ -501,6 +546,7 @@ def run_all() -> dict:
         return {"ok": True, "skipped": "nicht eingerichtet (FINTS_* fehlen)"}
     rows: list[dict] = []
     balances: list[dict] = []
+    pending: dict[str, list[dict]] = {}
     ok_banks: list[dict] = []
     parts: list[str] = []
     codes: set[str] = set()
@@ -522,7 +568,7 @@ def run_all() -> dict:
         row = load_row(p["key"])
         responses = BankResponses()
         try:
-            got, bal = fetch(p, row, responses, wait_until=None)
+            got, bal, vm = fetch(p, row, responses, wait_until=None)
         except NeedsTan:
             update_status(p["key"], needs_tan=True, last_error="needs_tan", running_until=None)
             log.warning("%s verlangt eine TAN-Freigabe — automatischer Abruf pausiert.", p["name"])
@@ -538,6 +584,7 @@ def run_all() -> dict:
             continue
         rows.extend(got)
         balances.extend(bal)
+        pending.update(vm)
         ok_banks.append(p)
         parts.append(f"{p['name']}: {len(got)} Umsätze")
 
@@ -546,7 +593,7 @@ def run_all() -> dict:
         balances.append(pp)
     code = next((c for c in ("auth_failed", "needs_tan", "error") if c in codes), "ok")
     status = {"ok": code == "ok", "code": code, "message": "Cloud · " + " · ".join(parts), "success": bool(ok_banks)}
-    res = send(rows, status, balances)
+    res = send(rows, status, balances, pending)
     for p in ok_banks:
         if res is not None:
             mark_success(p)
@@ -573,7 +620,7 @@ def renew(bank_key: str) -> dict:
     row = load_row(p["key"])
     responses = BankResponses()
     try:
-        got, bal = fetch(p, row, responses, wait_until=time.time() + RENEW_WAIT_S)
+        got, bal, vm = fetch(p, row, responses, wait_until=time.time() + RENEW_WAIT_S)
     except TanTimeout:
         update_status(p["key"], running_until=None)
         return {"ok": False, "code": "timeout",
@@ -583,7 +630,7 @@ def renew(bank_key: str) -> dict:
         update_status(p["key"], running_until=None)
         return {"ok": False, "code": code, "message": f"{p['name']}: {msg}"}
     status = {"ok": True, "code": "ok", "message": f"Cloud · {p['name']}: Freigabe erneuert, {len(got)} Umsätze", "success": True}
-    res = send(got, status, bal)
+    res = send(got, status, bal, vm)
     if res is None:
         update_status(p["key"], running_until=None, needs_tan=False)
         return {"ok": False, "message": "Freigabe ok, aber das Dashboard war nicht erreichbar — der nächste stündliche Lauf holt es nach."}

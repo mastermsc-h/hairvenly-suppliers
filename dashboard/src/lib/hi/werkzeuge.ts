@@ -246,7 +246,9 @@ async function liquiditaet({ tage, nurBis, details = false, szenario, kgMonat }:
     zahlungen: p.ereignisse
       .filter((x) => x.datum <= bis && (details || Math.abs(x.betrag) >= (x.datum <= nah ? 5000 : 25_000)))
       .slice(0, details ? 300 : 80)
-      .map((x) => ({ datum: x.datum, art: x.art, betragEur: Math.round(x.betrag), text: x.label, ...(x.schaetzung ? { schaetzung: true } : {}), ...(x.unterwegs ? { nochNichtAufKonto: true } : {}) })),
+      .map((x) => ({ datum: x.datum, art: x.art, betragEur: Math.round(x.betrag), text: x.label, ...(x.schaetzung ? { schaetzung: true } : {}), ...(x.unterwegs ? { nochNichtAufKonto: true } : {}), ...(x.vorgemerkt ? { vonBankVorgemerkt: true } : {}) })),
+    // Vormerkungen der Bank (noch nicht gebucht): Steuern/Einfuhr mit echtem Betrag statt Schätzung
+    vorgemerktBeiBank: (p.vorgemerkt ?? []).map((v) => ({ datum: v.datum, betragEur: Math.round(v.betrag), name: v.name, wieGezaehlt: v.text })),
     ...(details ? {} : { zahlungenHinweis: `Einzeln: bis ${nah} ab 5.000 €, danach ab 25.000 € — alles andere in summenJeMonat (details=true für jede Zahlung)` }),
     summenJeMonat: p.ereignisse.filter((x) => x.datum <= bis).reduce<Record<string, Record<string, number>>>((acc, x) => {
       const m = (acc[x.datum.slice(0, 7)] ??= {});

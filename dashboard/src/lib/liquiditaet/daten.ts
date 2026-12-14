@@ -5,7 +5,8 @@ import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { readVerkaufsanalyse } from "@/lib/stock-sheets";
 import { createServiceClient } from "@/lib/supabase/server";
-import { KATEGORIE_BY_KEY, type SteuerSplit } from "@/lib/bank/kategorien";
+import { KATEGORIE_BY_KEY, kategorisiere, type SteuerSplit } from "@/lib/bank/kategorien";
+import { loadRegeln } from "@/lib/bank/kategorien-engine";
 import {
   einfuhrZahlungen,
   offeneZollBuchungen,
@@ -27,6 +28,7 @@ import {
   type LiqManuellePosition,
   type LiqRohdaten,
   type LiqVerschiebungen,
+  type LiqVorgemerkt,
   type PrognoseErgebnis,
   type VerlaufTag,
   type ZahlGruppe,
@@ -91,6 +93,55 @@ function monatsEnde(m: string): string {
   return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10);
 }
 
+/** Vormerkungen älter als das gelten als veraltet (Cloud-Abruf steht, z.B. wartet auf TAN-Freigabe). */
+const VORGEMERKT_MAX_ALTER_STD = 36;
+
+/**
+ * Vorgemerkte Umsätze der Geschäftskonten (Cloud-FinTS), kategorisiert wie gebuchte. Schon gebuchte fallen
+ * raus: gleiches Konto + gleicher Cent-Betrag, gebucht ab 5 Tage vor der Vormerkung (jede Buchung deckt nur
+ * eine Vormerkung) — so zählt nichts doppelt, falls Buchung und nächster Abruf auseinanderliegen.
+ */
+async function ladeVorgemerkt(sb: Sb, gebucht: Tx[]): Promise<LiqVorgemerkt[]> {
+  const grenze = new Date(Date.now() - VORGEMERKT_MAX_ALTER_STD * 3600_000).toISOString();
+  const { data, error } = await sb
+    .from("bank_vorgemerkt")
+    .select("account_iban, booking_date, amount, currency, counterparty_name, counterparty_iban, purpose, posting_text")
+    .gte("abgerufen_am", grenze)
+    .order("booking_date", { ascending: true })
+    .order("id", { ascending: true });
+  if (error) {
+    console.error("[liquiditaet] vorgemerkt", error.message);
+    return [];
+  }
+  const rows = ((data ?? []) as Array<{ account_iban: string; booking_date: string; amount: number; currency: string; counterparty_name: string | null; counterparty_iban: string | null; purpose: string | null; posting_text: string | null }>)
+    .filter((r) => istGeschaeftskonto(r.account_iban) && (r.currency ?? "EUR") === "EUR" && Number(r.amount) !== 0);
+  if (!rows.length) return [];
+  const verbraucht = new Set<number>();
+  const regeln = await loadRegeln(sb).catch(() => []);
+  const out: LiqVorgemerkt[] = [];
+  for (const r of rows) {
+    const cent = Math.round(Number(r.amount) * 100);
+    const ab = plusTage(r.booking_date, -5);
+    const i = gebucht.findIndex((t, j) => !verbraucht.has(j) && t.account_iban === r.account_iban && Math.round(t.amount * 100) === cent && t.booking_date >= ab);
+    if (i >= 0) {
+      verbraucht.add(i);
+      continue;
+    }
+    const k = kategorisiere(
+      { amount: Number(r.amount), booking_date: r.booking_date, counterparty_name: r.counterparty_name, counterparty_iban: r.counterparty_iban, purpose: r.purpose, posting_text: r.posting_text, match_status: "none" },
+      regeln,
+    );
+    out.push({
+      datum: r.booking_date,
+      betrag: Math.round(Number(r.amount) * 100) / 100,
+      name: r.counterparty_name ?? r.posting_text ?? "",
+      zweck: r.purpose,
+      kategorie: k.kategorie,
+    });
+  }
+  return out;
+}
+
 export async function ladeEinstellungen(sb: Sb = createServiceClient()): Promise<LiqEinstellungen> {
   const { data } = await sb.from("liquiditaet_einstellungen").select("daten").eq("id", 1).maybeSingle();
   return mitDefaults((data?.daten ?? {}) as Partial<LiqEinstellungen>);
@@ -139,6 +190,8 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
   ]);
 
   const tx = alleTx.map((t) => ({ ...t, amount: Number(t.amount) })).filter((t) => istGeschaeftskonto(t.account_iban));
+  // Vorgemerkte Umsätze (noch nicht gebucht): nicht im Kontostand, aber als echte Zahlungen in der Vorschau
+  const vorgemerkt = await ladeVorgemerkt(sb, tx);
 
   // ── Kontostand je Konto: letzter Monatsabschluss + Buchungen danach ──
   const konten: LiqRohdaten["konten"] = [];
@@ -319,7 +372,11 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
   const nrVon = new Map(((einfuhrNr ?? []) as Array<{ id: string; einfuhr_rechnung: string | null }>).map((o) => [o.id, o.einfuhr_rechnung]));
   const ezVon = einfuhrZahlungen(
     [...nrVon].map(([id, rechnung]) => ({ id, rechnung })),
-    alleTx.map((t) => ({ datum: t.booking_date, betrag: Number(t.amount), zweck: t.purpose })),
+    [
+      ...alleTx.map((t) => ({ datum: t.booking_date, betrag: Number(t.amount), zweck: t.purpose })),
+      // Vorgemerkte DHL-/Zoll-Abbuchung mit eingetragener Nummer → Schätzung der Lieferung entfällt (Vormerkung zählt selbst)
+      ...vorgemerkt.map((v) => ({ datum: v.datum, betrag: v.betrag, zweck: v.zweck })),
+    ],
   );
   const bestellungen: LiqBestellung[] = ((orders ?? []) as Array<Record<string, unknown>>)
     .map((o) => ({
@@ -400,7 +457,9 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
   const zollBuchungen = offeneZollBuchungen(
     alleTx
       .filter((t) => t.booking_date >= plusTage(heute, -60))
-      .map((t) => ({ datum: t.booking_date, betrag: Number(t.amount), zweck: t.purpose, gegenpartei: t.counterparty_name, kategorie: t.kategorie })),
+      .map((t) => ({ datum: t.booking_date, betrag: Number(t.amount), zweck: t.purpose, gegenpartei: t.counterparty_name, kategorie: t.kategorie }))
+      // Vorgemerkte ohne eingetragene Nummer: werden wie gebuchte gegen verschickte Ware verrechnet (ersetzt deren Schätzung)
+      .concat(vorgemerkt.map((v) => ({ datum: v.datum, betrag: v.betrag, zweck: v.zweck, gegenpartei: v.name, kategorie: v.kategorie }))),
     [...nrVon.values()],
   );
 
@@ -466,6 +525,7 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
     // Nachbestellen nach Verbrauch (User 12.11.2026): Ebru-Ware = Usbekisch wellig
     ebruNachbestellung: ebruNachbestellung && { ...ebruNachbestellung, kgVerbrauchMonat: vWellig },
     zollBuchungen,
+    vorgemerkt,
     zahlungenUnterwegs,
     verschiebungen,
     steuern: {

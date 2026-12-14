@@ -2,7 +2,7 @@
 // sowohl vom Worker-Endpoint (ohne User-Session) als auch aus Server Actions
 // (nach requireFeature-Check) aufgerufen wird.
 import { createServiceClient } from "@/lib/supabase/server";
-import { dedupeKeys, inhaltsKey, schonVorhanden, type BankRow } from "./rows";
+import { dedupeKeys, inhaltsKey, sanitizeRow, schonVorhanden, type BankRow } from "./rows";
 import { runKategorisierung } from "./kategorien-engine";
 import { lieferantenZahlungenAbgleichen } from "./lieferanten-zahlungen";
 import { verdaechtigeZahlungen } from "./zahlungs-pruefung";
@@ -131,6 +131,44 @@ export async function recordBalances(list: unknown[]): Promise<number> {
   const { error } = await sb.from("bank_salden").upsert(rows.map((r) => ({ ...r, abgerufen_am: now })), { onConflict: "account_iban" });
   if (error) throw new Error(error.message);
   return rows.length;
+}
+
+/**
+ * Vorgemerkte (noch nicht gebuchte) Umsätze je Konto — jeder Abruf ersetzt die Liste des Kontos komplett
+ * (was inzwischen gebucht ist, fällt so heraus). Konten, die im Abruf fehlen, bleiben unberührt
+ * (z.B. Mac-Worker ohne dieses Feld oder Bank, deren vorgemerkter Teil nicht lesbar war).
+ */
+export async function recordPending(map: unknown): Promise<number> {
+  if (!map || typeof map !== "object" || Array.isArray(map)) return 0;
+  const sb = createServiceClient();
+  let n = 0;
+  for (const [ibanRoh, liste] of Object.entries(map as Record<string, unknown>).slice(0, 10)) {
+    const iban = ibanRoh.replace(/\s/g, "").toUpperCase();
+    if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(iban) || !Array.isArray(liste)) continue;
+    const rows = liste
+      .slice(0, 500)
+      .map((x) => (x && typeof x === "object" ? sanitizeRow({ ...(x as Record<string, unknown>), account_iban: iban }) : null))
+      .filter((r): r is BankRow => !!r)
+      .map((r) => ({
+        account_iban: iban,
+        booking_date: r.booking_date,
+        value_date: r.value_date,
+        amount: r.amount,
+        currency: r.currency,
+        counterparty_name: r.counterparty_name,
+        counterparty_iban: r.counterparty_iban,
+        purpose: r.purpose,
+        posting_text: r.posting_text,
+      }));
+    const { error: delErr } = await sb.from("bank_vorgemerkt").delete().eq("account_iban", iban);
+    if (delErr) throw new Error(delErr.message);
+    if (rows.length) {
+      const { error } = await sb.from("bank_vorgemerkt").insert(rows);
+      if (error) throw new Error(error.message);
+    }
+    n += rows.length;
+  }
+  return n;
 }
 
 // ── Import ──────────────────────────────────────────────────────────────────
