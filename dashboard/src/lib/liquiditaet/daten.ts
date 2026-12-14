@@ -196,6 +196,16 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
       plus(laufendDetailMap, `${k}|${t.account_iban}`, t.amount);
     } else if (k === "aus_wareneinkauf" && !istAmandaZahlung(t.counterparty_name, t.purpose)) andereLieferanten += t.amount;
   }
+  // Tagesmuster (für die tagesgenaue Ansicht): Einnahmen je Wochentag, laufende Abgänge je Tag im Monat
+  const wtSumme = [0, 0, 0, 0, 0, 0, 0];
+  const wtTage = [0, 0, 0, 0, 0, 0, 0];
+  for (let d = basisVon; d <= basisBis; d = plusTage(d, 1)) wtTage[new Date(`${d}T00:00:00Z`).getUTCDay()]++;
+  const laufendTagMap = new Map<string, number>();
+  for (const t of imBasis) {
+    const k = t.kategorie ?? "unklar";
+    if (gruppe(k) === "einnahmen") wtSumme[new Date(`${t.booking_date}T00:00:00Z`).getUTCDay()] += t.amount;
+    else if (istLaufend(k)) plus(laufendTagMap, `${k}|${Number(t.booking_date.slice(8, 10))}`, t.amount);
+  }
   const detail = (m: Map<string, number>) =>
     [...m.entries()].map(([key, summe]) => {
       const [kategorie, iban] = key.split("|");
@@ -204,13 +214,38 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
   // Gehaltskonto (Targobank): wofür der Übertrag von der Sparkasse ausgegeben wurde — nur zur Erklärung,
   // zählt nicht extra (sonst doppelt: Übertrag + Ausgabe)
   const gehaltMap = new Map<string, number>();
+  const gehaltTagMap = new Map<number, number>();
   let gehaltEingang = 0;
   for (const t of alleTx) {
     if (!t.account_iban || istGeschaeftskonto(t.account_iban) || t.booking_date < basisVon || t.booking_date > basisBis) continue;
     const betrag = Number(t.amount);
     if (betrag > 0) gehaltEingang += betrag;
-    else plus(gehaltMap, t.kategorie ?? "unklar", betrag);
+    else {
+      plus(gehaltMap, t.kategorie ?? "unklar", betrag);
+      const tag = Number(t.booking_date.slice(8, 10));
+      gehaltTagMap.set(tag, (gehaltTagMap.get(tag) ?? 0) + betrag);
+    }
   }
+  // Tagesmuster. Der Übertrag aufs Gehaltskonto kommt unregelmäßig (wann ihr Geld rüberschiebt) — fällig ist das
+  // Geld aber, wenn Gehälter, Krankenkassen, Miete von der Targobank abgehen. Darum: Übertrag-Summe nach den
+  // Abgangstagen der Targobank verteilen.
+  const laufendTage = [...laufendTagMap.entries()].map(([key, summe]) => {
+    const [kategorie, tag] = key.split("|");
+    return { kategorie, tag: Number(tag), summe };
+  });
+  const uebertrag = laufendTage.filter((x) => x.kategorie === "umbuchung_gehalt").reduce((a, x) => a + x.summe, 0);
+  const gehaltAbSumme = [...gehaltTagMap.values()].reduce((a, x) => a + x, 0);
+  const laufendTageEcht =
+    uebertrag < 0 && gehaltAbSumme < 0
+      ? [
+          ...laufendTage.filter((x) => x.kategorie !== "umbuchung_gehalt"),
+          ...[...gehaltTagMap.entries()].map(([tag, summe]) => ({ kategorie: "umbuchung_gehalt", tag, summe: (uebertrag * summe) / gehaltAbSumme })),
+        ]
+      : laufendTage;
+  const tagesMuster = {
+    einnahmenWochentag: wtSumme.map((summe, i) => ({ summe: Math.round(summe * 100) / 100, tage: wtTage[i] })),
+    laufendTage: laufendTageEcht.map((x) => ({ ...x, summe: Math.round(x.summe * 100) / 100 })),
+  };
   const gehaltskonto = gehaltMap.size
     ? {
         eingang: Math.round(gehaltEingang * 100) / 100,
@@ -419,6 +454,7 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
       einnahmenDetail: detail(einnahmenDetailMap),
       laufendDetail: detail(laufendDetailMap),
       gehaltskonto,
+      tagesMuster,
     },
     fxAuto,
     bestellungen,

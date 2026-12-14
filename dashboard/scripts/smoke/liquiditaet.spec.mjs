@@ -596,6 +596,37 @@ const rl = L.prognose(roh({ ratenPositionen: [{ id: "r1", label: "EHL1", liefera
 check("Raten: Nummer/Anzahl nur für offene Rechnungen", rl.slice(0, 2), ["Ebru (CN + TR) Rate 1/2", "Ebru (CN + TR) Rate 2/2"]);
 check("Raten: danach als Rate für Nachbestellungen", rl.slice(2).every((x) => /Rate \d+ für Nachbestellungen$/.test(x)) && rl.length > 2, true);
 
+// User 14.12.2026: Schalter „Tagesgenau“ — echte Tage statt Ø, gleiche Summe
+{
+  // Basis Sep–Nov (91 Tage = 13 je Wochentag): Einnahmen nur Mo–Fr, Gehalt am 1., Kredit am 15.
+  const wt = [0, 1, 1, 1, 1, 1, 0].map((x, i) => ({ summe: x * 13 * 9100 * (i === 1 ? 1.4 : 0.9), tage: 13 }));
+  const einn = wt.reduce((s2, w) => s2 + w.summe, 0);
+  const tb = roh({
+    heute: "2026-12-14", saldoStand: "2026-12-13",
+    basis: {
+      monate: ["2026-09", "2026-10", "2026-11"], tage: 91, einnahmen: einn, andereLieferanten: 0, monatsWerte: [],
+      laufend: [{ kategorie: "umbuchung_gehalt", summe: -60000 }, { kategorie: "aus_kredit", summe: -15000 }],
+      tagesMuster: { einnahmenWochentag: wt, laufendTage: [{ kategorie: "umbuchung_gehalt", tag: 1, summe: -60000 }, { kategorie: "aus_kredit", tag: 15, summe: -15000 }] },
+    },
+  });
+  const eT = { ...E0, horizontTage: 90, aktion: null, weitereAktionen: [], steuernEinrechnen: false };
+  const glatt = L.prognose(tb, eT);
+  const genau = L.prognose(tb, eT, null, { tagesgenau: true });
+  const f = new Map(genau.tagesFluss.map((x) => [x.datum, x]));
+  check("Tagesgenau: Samstag keine Einnahmen", f.get("2026-12-19").einnahmen, 0);
+  check("Tagesgenau: Montag mehr als Dienstag", f.get("2026-12-21").einnahmen > f.get("2026-12-22").einnahmen, true);
+  check("Tagesgenau: Gehalt am 01.01. (Fr) als Block = Monatsschnitt", Math.round(f.get("2027-01-01").abgaenge.find((a) => a.kategorie === "umbuchung_gehalt")?.betrag), Math.round((-60000 / 91) * (365 / 12)));
+  check("Tagesgenau: Kredit am 15.01. (Fr)", f.get("2027-01-15").abgaenge.some((a) => a.kategorie === "aus_kredit"), true);
+  check("Tagesgenau: Wochenende → Montag (15.05.27 ist Sa → 17.05.)", (() => { const g = L.prognose(tb, { ...eT, horizontTage: 200 }, null, { tagesgenau: true }); const m = new Map(g.tagesFluss.map((x) => [x.datum, x])); return [m.get("2027-05-15").abgaenge.length, m.get("2027-05-17").abgaenge.some((a) => a.kategorie === "aus_kredit")]; })(), [0, true]);
+  check("Tagesgenau: an Tagen ohne Muster nur Einnahmen", f.get("2026-12-22").abgaenge.length, 0);
+  // Über ganze Wochen/Monate gleich viel wie der Ø — nur das Wann ändert sich (±2 % durch Monatslängen/Wochenreste)
+  const endeG = glatt.tage.at(-1).saldo, endeT = genau.tage.at(-1).saldo;
+  check("Tagesgenau: Endstand ≈ Ø-Ansicht", Math.abs(endeT - endeG) < Math.abs(glatt.tage.at(-1).saldo - glatt.tage[0].saldo) * 0.05 + 5000, true);
+  check("Tagesgenau: Tiefpunkt nie höher als Ø-Ansicht + Rundung", genau.tiefpunkt.saldo <= glatt.tiefpunkt.saldo + 5000, true);
+  check("Ohne Muster (alte Rohdaten): tagesgenau = Ø", L.prognose(roh(), E0, null, { tagesgenau: true }).tage.at(-1).saldo, L.prognose(roh(), E0).tage.at(-1).saldo);
+  check("Standard ohne Option: kein tagesFluss", glatt.tagesFluss, null);
+}
+
 // Defaults
 check("Defaults vollständig", Object.keys(L.mitDefaults({})).length, Object.keys(L.LIQ_DEFAULTS).length);
 

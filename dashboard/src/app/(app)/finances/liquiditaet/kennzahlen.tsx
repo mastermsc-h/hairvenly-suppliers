@@ -358,6 +358,12 @@ function LaufendInfo({ roh, p, e }: { roh: LiqRohdaten; p: PrognoseErgebnis; e: 
 
 const ZAHL_NAMEN: Record<string, string> = { lieferant: "Amanda", manuell: "Ebru-Raten", nachbestellung: "Nachbestellungen", einfuhr: "Einfuhrabgaben", steuer: "Steuern" };
 
+/** Tagesgenaue Ansicht: Einnahmen − laufende Abgänge bis einschließlich `bis` (sonst null). */
+function flussBis(p: PrognoseErgebnis, bis: string): number | null {
+  if (!p.tagesFluss) return null;
+  return p.tagesFluss.filter((f) => f.datum <= bis).reduce((s, f) => s + f.einnahmen + f.abgaenge.reduce((a, x) => a + x.betrag, 0), 0);
+}
+
 function abgaengeBis(p: PrognoseErgebnis, bis: string) {
   const sum = new Map<string, number>();
   let aktion = 0;
@@ -379,6 +385,7 @@ function FreiInfo({ p }: { p: PrognoseErgebnis }) {
   const n = p.tage.length;
   const { posten, aktion, flaute } = abgaengeBis(p, ende);
   const zahlungen = posten.reduce((s, [, b]) => s + b, 0);
+  const laufend = flussBis(p, ende) ?? frei * n;
   return (
     <>
       <Abschnitt titel="Rechnung pro Tag">
@@ -387,13 +394,13 @@ function FreiInfo({ p }: { p: PrognoseErgebnis }) {
         <Z stark l="Frei pro Tag" sub={`≈ ${eur(frei * MONAT)} pro Monat`} r={eur(frei)} />
       </Abschnitt>
       <Abschnitt titel={`Im Vorschau-Zeitraum (${deDate(p.start)} – ${deDate(ende)}, ${n} Tage)`}>
-        <Z l="Frei angespart" sub={`${n} Tage × ${eur(frei)}`} r={eur(frei * n)} ton="plus" />
+        <Z l="Frei angespart" sub={p.tagesFluss ? `${n} Tage, tagesgenau` : `${n} Tage × ${eur(frei)}`} r={eur(laufend)} ton="plus" />
         {aktion > 0 && <Z l="Aktionen (Mehrumsatz)" r={`+ ${eur(aktion)}`} ton="plus" />}
         {flaute < -1 && <Z l="Flaute nach der Aktion" sub="weniger Umsatz als normal (Annahme bei der Aktion)" r={`− ${eur(-flaute)}`} ton="minus" />}
         {posten.map(([name, b]) => (
           <Z key={name} l={name} r={b < 0 ? `− ${eur(-b)}` : `+ ${eur(b)}`} ton={b < 0 ? "minus" : "plus"} />
         ))}
-        <Z stark l="Bleibt im Zeitraum" sub="ohne Startstand" r={eur(frei * n + aktion + flaute + zahlungen)} />
+        <Z stark l="Bleibt im Zeitraum" sub="ohne Startstand" r={eur(laufend + aktion + flaute + zahlungen)} />
       </Abschnitt>
       <Hinweis>
         „Frei“ ist das, was nach Miete, Gehältern &amp; Co. übrig bleibt — daraus müssen Lieferanten, Einfuhrabgaben und Steuern bezahlt werden.
@@ -408,14 +415,14 @@ function TiefpunktInfo({ p, e }: { p: PrognoseErgebnis; e: LiqEinstellungen }) {
   const zahlungen = posten.reduce((s, [, b]) => s + b, 0);
   const tageBis = p.tage.findIndex((t) => t.datum === p.tiefpunkt.datum) + 1;
   const frei = p.einnahmenProTag + p.laufendProTag;
-  const laufend = frei * tageBis;
+  const laufend = flussBis(p, p.tiefpunkt.datum) ?? frei * tageBis;
   // Was nicht aufgeht (Rundung; Zahlungen am Tiefpunkt-Tag nach dem tiefsten Stand)
   const rest = p.tiefpunkt.saldo - p.startSaldoGesamt - laufend - aktion - flaute - zahlungen;
   return (
     <>
       <Abschnitt titel={`Vom Startstand bis zum ${deDate(p.tiefpunkt.datum)}`}>
         <Z l="Startstand (Konto + PayPal)" r={eur(p.startSaldoGesamt)} />
-        <Z l="Frei (Einnahmen − laufende Abgänge)" sub={`${tageBis} Tage × ${eur(frei)}`} r={`${laufend >= 0 ? "+" : "−"} ${eur(Math.abs(laufend))}`} ton={laufend >= 0 ? "plus" : "minus"} />
+        <Z l="Frei (Einnahmen − laufende Abgänge)" sub={p.tagesFluss ? `${tageBis} Tage, tagesgenau (Ø ${eur(frei)} / Tag)` : `${tageBis} Tage × ${eur(frei)}`} r={`${laufend >= 0 ? "+" : "−"} ${eur(Math.abs(laufend))}`} ton={laufend >= 0 ? "plus" : "minus"} />
         {aktion > 0 && <Z l="Aktionen (Mehrumsatz)" r={`+ ${eur(aktion)}`} ton="plus" />}
         {flaute < -1 && <Z l="Flaute nach der Aktion" sub="weniger Umsatz als normal (Annahme bei der Aktion)" r={`− ${eur(-flaute)}`} ton="minus" />}
         {posten.map(([name, b]) => (

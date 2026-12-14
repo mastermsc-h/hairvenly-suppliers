@@ -646,6 +646,11 @@ export interface LiqRohdaten {
     laufendDetail?: Array<{ kategorie: string; iban: string; summe: number }>;
     /** Gehaltskonto (Targobank) im Basiszeitraum: Eingänge (= Überträge) und wofür sie ausgegeben wurden. */
     gehaltskonto?: { eingang: number; ausgaben: Array<{ kategorie: string; summe: number }> } | null;
+    /** Für die tagesgenaue Ansicht: Einnahmen je Wochentag (0 = So) und laufende Abgänge je Tag im Monat (1–31). */
+    tagesMuster?: {
+      einnahmenWochentag: Array<{ summe: number; tage: number }>;
+      laufendTage: Array<{ kategorie: string; tag: number; summe: number }>;
+    };
   };
   fxAuto: { kurs: number; datum: string } | null;
   bestellungen: LiqBestellung[];
@@ -868,6 +873,8 @@ export interface PrognoseErgebnis {
   nachlaufSumme: number;
   /** Flaute je Tag (negativ) — für die Herleitung des Tiefpunkts. */
   nachlaufTage?: Array<{ datum: string; betrag: number }>;
+  /** Nur tagesgenau: Einnahmen und laufende Abgänge je Tag (sonst null = gleichmäßiger Ø). */
+  tagesFluss?: TagesFlussTag[] | null;
   laufendProTag: number; // negativ
   andereLieferantenProTag: number; // negativ (nur wenn eingerechnet)
   ustBasis: number;
@@ -1750,6 +1757,7 @@ function simuliere(
   proTag: number,
   ereignisse: Ereignis[],
   korrektur: Map<string, number> = new Map(),
+  fluss: Map<string, number> | null = null,
 ): { tage: Array<{ datum: string; saldo: number }>; nachEreignis: Map<Ereignis, number>; tiefpunkt: { datum: string; saldo: number } } {
   const tage: Array<{ datum: string; saldo: number }> = [];
   const nachEreignis = new Map<Ereignis, number>();
@@ -1757,7 +1765,8 @@ function simuliere(
   let tief = { datum: start, saldo: startSaldo };
   let i = 0;
   for (let d = start; d <= ende; d = plusTage(d, 1)) {
-    saldo += proTag + (korrektur.get(d) ?? 0);
+    // Tagesgenau: echte Einnahmen/Abgänge des Tages statt Ø (fehlt der Tag → Ø)
+    saldo += (fluss ? fluss.get(d) ?? proTag : proTag) + (korrektur.get(d) ?? 0);
     while (i < ereignisse.length && ereignisse[i].datum === d) {
       saldo += ereignisse[i].betrag;
       nachEreignis.set(ereignisse[i], saldo);
@@ -1788,12 +1797,13 @@ export function glaetteLieferanten(
   korrektur: Map<string, number>,
   puffer: number,
   minTeil: number,
+  fluss: Map<string, number> | null = null,
 ): { ereignisse: Ereignis[]; info: Glaettung } {
   // Termine nach dem Vorschau-Ende (z.B. späte Ebru-Raten) bleiben, wie sie sind — sie sind nicht in der Kurve
   const verschiebbar = (x: Ereignis) => istLieferantenZahlung(x) && x.datum <= ende;
   const fest = ereignisse.filter((x) => !verschiebbar(x));
   const queue = ereignisse.filter(verschiebbar).map((ev) => ({ ev, rest: -ev.betrag }));
-  const { tage } = simuliere(startSaldo, start, ende, proTag, fest, korrektur);
+  const { tage } = simuliere(startSaldo, start, ende, proTag, fest, korrektur, fluss);
   // Tiefster Stand ab jedem Tag bis zum Ende (nur feste Zahlungen)
   const abHier: number[] = new Array(tage.length);
   for (let i = tage.length - 1, m = Infinity; i >= 0; i--) abHier[i] = m = Math.min(m, tage[i].saldo);
@@ -1841,7 +1851,87 @@ export function glaetteLieferanten(
   };
 }
 
-export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null | undefined, szenario?: LiqSzenario | null): PrognoseErgebnis {
+export interface PrognoseOptionen {
+  /** Tagesgenau: Einnahmen nach Wochentag, laufende Abgänge an ihren Tagen im Monat (statt gleichmäßigem Ø). */
+  tagesgenau?: boolean;
+}
+
+/**
+ * Tagesgenaue Ansicht: dieselben Summen wie der Ø, aber auf die Tage verteilt, an denen das Geld wirklich fließt.
+ * Einnahmen: Ø × Faktor des Wochentags (Bank bucht am Wochenende nichts, montags mehr). Laufende Abgänge: je
+ * Kategorie das Muster der Tage im Monat aus dem Basiszeitraum; Tage nach Monatsende → letzter Tag, Wochenende →
+ * nächster Werktag. Summe über den Basiszeitraum = Ø × Tage (auf den Euro), nur das Wann ändert sich.
+ */
+export function tagesFluss(
+  roh: LiqRohdaten,
+  e: LiqEinstellungen,
+  start: string,
+  ende: string,
+  einnahmenProTag: number,
+  laufendProTag: number,
+  sonstProTag: number,
+  korrektur: Map<string, number>,
+): { fluss: Map<string, number>; korrektur: Map<string, number>; details: TagesFlussTag[] } | null {
+  const m = roh.basis.tagesMuster;
+  if (!m || m.einnahmenWochentag.length !== 7) return null;
+  const tage = Math.max(1, roh.basis.tage);
+  const roheSumme = m.einnahmenWochentag.reduce((s, w) => s + w.summe, 0);
+  if (!(roheSumme > 0)) return null;
+  const schnitt = roheSumme / tage;
+  const faktor = m.einnahmenWochentag.map((w) => (w.tage > 0 ? w.summe / w.tage / schnitt : 1));
+  const aus = new Set(e.ausgeblendeteKategorien);
+  const muster = m.laufendTage.filter((x) => !aus.has(x.kategorie));
+  const musterSumme = muster.reduce((s, x) => s + x.summe, 0);
+  // Einmaliges (Bonus …) ist im Ø schon herausgerechnet → Muster auf denselben Betrag skalieren
+  const skala = musterSumme < 0 ? (laufendProTag * tage) / musterSumme : 0;
+  const monateImBasis = tage / (365 / 12);
+  const proTagImMonat = new Map<number, Array<{ kategorie: string; betrag: number }>>();
+  for (const x of muster) {
+    const b = (x.summe * skala) / monateImBasis;
+    if (Math.abs(b) < 0.5) continue;
+    proTagImMonat.set(x.tag, [...(proTagImMonat.get(x.tag) ?? []), { kategorie: x.kategorie, betrag: b }]);
+  }
+  const wt = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay();
+  const fluss = new Map<string, number>();
+  const korrNeu = new Map<string, number>();
+  const details: TagesFlussTag[] = [];
+  let uebertrag: Array<{ kategorie: string; betrag: number }> = [];
+  for (let d = start; d <= ende; d = plusTage(d, 1)) {
+    const tag = Number(d.slice(8, 10));
+    const letzter = Number(monatsEndeVon(d).slice(8, 10));
+    let heute = [...uebertrag];
+    uebertrag = [];
+    for (let t = tag; t <= (tag === letzter ? 31 : tag); t++) heute.push(...(proTagImMonat.get(t) ?? []));
+    const w = wt(d);
+    if (w === 0 || w === 6) {
+      uebertrag = heute;
+      heute = [];
+    }
+    const zusammen = new Map<string, number>();
+    for (const x of heute) zusammen.set(x.kategorie, (zusammen.get(x.kategorie) ?? 0) + x.betrag);
+    const abgaenge = [...zusammen.entries()].map(([kategorie, betrag]) => ({ kategorie, betrag: r2(betrag) })).sort((a, b) => a.betrag - b.betrag);
+    const einnahmen = einnahmenProTag * faktor[w];
+    fluss.set(d, r2(einnahmen + abgaenge.reduce((s, x) => s + x.betrag, 0) + sonstProTag));
+    const k = korrektur.get(d);
+    if (k) korrNeu.set(d, r2(k * faktor[w]));
+    details.push({ datum: d, einnahmen: r2(einnahmen), abgaenge });
+  }
+  return { fluss, korrektur: korrNeu, details };
+}
+
+function monatsEndeVon(d: string): string {
+  const [y, mo] = d.split("-").map(Number);
+  return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10);
+}
+
+export interface TagesFlussTag {
+  datum: string;
+  einnahmen: number;
+  /** Laufende Abgänge des Tages je Kategorie (negativ). */
+  abgaenge: Array<{ kategorie: string; betrag: number }>;
+}
+
+export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null | undefined, szenario?: LiqSzenario | null, optionen?: PrognoseOptionen): PrognoseErgebnis {
   const e = mitDefaults(eIn);
   // "Nur das Nötigste": Bestellmengen nach Lagerbestand (Mindestbedarf, bis die Ziel-Reichweite erreicht ist)
   const plan = erstellePlan(roh, e, szenario?.nurNoetigstes ? szenario : null);
@@ -1865,14 +1955,18 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
   if (pp && !ppFrisch) plan.hinweise.push(`PayPal-Stand ist vom ${pp.abgerufenAm.slice(0, 10)} — nicht eingerechnet (Worker/PayPal-API prüfen).`);
   const startSaldo = roh.startSaldo + (ppEin && pp ? pp.saldo : 0);
 
+  const tg = optionen?.tagesgenau
+    ? tagesFluss(roh, e, plan.start, plan.ende, einnahmenProTag, laufendProTag, e.andereLieferantenEinrechnen ? andereGesamtProTag : 0, plan.einnahmenKorrektur)
+    : null;
+  const korrektur = tg?.korrektur ?? plan.einnahmenKorrektur;
   let glaettung: Glaettung | null = null;
   if (szenario?.glaetten) {
-    const g = glaetteLieferanten(plan.ereignisse, startSaldo, plan.start, plan.ende, proTag, plan.einnahmenKorrektur, e.puffer, Math.max(100, szenario.minTeilEur));
+    const g = glaetteLieferanten(plan.ereignisse, startSaldo, plan.start, plan.ende, proTag, korrektur, e.puffer, Math.max(100, szenario.minTeilEur), tg?.fluss ?? null);
     plan.ereignisse = g.ereignisse;
     glaettung = g.info;
     if (g.info.offenAmEnde > 0) plan.hinweise.push(`Szenario „Lieferanten glätten“: ${Math.round(g.info.offenAmEnde).toLocaleString("de-DE")} € Lieferantenzahlungen passen nicht mehr in den Vorschau-Zeitraum, ohne die Reserve zu unterschreiten — sie fehlen in der Kurve und bleiben offen.`);
   }
-  const sim = simuliere(startSaldo, plan.start, plan.ende, proTag, plan.ereignisse, plan.einnahmenKorrektur);
+  const sim = simuliere(startSaldo, plan.start, plan.ende, proTag, plan.ereignisse, korrektur, tg?.fluss ?? null);
   const simAndere = e.andereLieferantenEinrechnen
     ? sim
     : simuliere(startSaldo, plan.start, plan.ende, proTag + andereGesamtProTag, plan.ereignisse, plan.einnahmenKorrektur);
@@ -1939,8 +2033,9 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
     einnahmenProTag,
     laufendEinmalig: r2(einmalig),
     einnahmenBereinigung: { roh: normal.roh, aktionImBasis: normal.aktionImBasis, flauteTageImBasis: normal.flauteTageImBasis },
-    nachlaufSumme: r2([...plan.einnahmenKorrektur.values()].reduce((s, x) => s + x, 0)),
-    nachlaufTage: [...plan.einnahmenKorrektur.entries()].map(([datum, betrag]) => ({ datum, betrag })),
+    nachlaufSumme: r2([...korrektur.values()].reduce((s, x) => s + x, 0)),
+    nachlaufTage: [...korrektur.entries()].map(([datum, betrag]) => ({ datum, betrag })),
+    tagesFluss: tg?.details ?? null,
     laufendProTag,
     andereLieferantenProTag: r2(andereGesamtProTag),
     ustBasis: plan.ustBasis,

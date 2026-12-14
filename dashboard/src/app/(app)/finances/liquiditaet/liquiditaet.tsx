@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { KATEGORIE_BY_KEY } from "@/lib/bank/kategorien";
-import { LIQ_DEFAULTS, SZENARIO_STANDARD, VERSAND_FRUEHESTENS_TAGE, bestellTage, ZOLL_NACH_VERSAND_TAGE, prognose, zahlGruppe, zerlegeRateSchluessel, type Ereignis, type LiqAktion, type LiqEinstellungen, type LiqRohdaten, type LiqSzenario, type VerlaufTag, type ZahlGruppe } from "@/lib/liquiditaet/rechnung";
+import { LIQ_DEFAULTS, SZENARIO_STANDARD, VERSAND_FRUEHESTENS_TAGE, bestellTage, ZOLL_NACH_VERSAND_TAGE, prognose, zahlGruppe, zerlegeRateSchluessel, type Ereignis, type LiqAktion, type LiqEinstellungen, type LiqRohdaten, type LiqSzenario, type TagesFlussTag, type VerlaufTag, type ZahlGruppe } from "@/lib/liquiditaet/rechnung";
 import { SYMBOLE, TerminSymbol, symbolTyp, type SymbolTyp } from "./termin-symbol";
 import { AMPEL_STIL } from "../../orders/liquiditaet-badge";
 import EinfuhrRechnung from "./einfuhr-rechnung";
@@ -48,6 +48,8 @@ type DiagrammTag = {
   buchungen?: VerlaufTag["buchungen"];
   weitere?: number;
   zahlungen?: VerlaufTag["zahlungen"];
+  /** Tagesgenaue Ansicht: Einnahmen + laufende Abgänge dieses Tages. */
+  fluss?: TagesFlussTag;
 } & Partial<Record<`${"b" | "g"}_${ZahlGruppe}`, number>>;
 
 /** Einblendbare Zahlungsarten im Diagramm. */
@@ -118,8 +120,15 @@ export default function Liquiditaet({
   // Was-wäre-wenn: nur Anzeige, nicht gespeichert (die Ampel an den Bestellungen rechnet ohne)
   const [sz, setSz] = useState<LiqSzenario>(SZENARIO_START);
   const szAktiv = sz.glaetten || sz.nurNoetigstes;
-  const p = useMemo(() => prognose(rohMitEntwurf, e, szAktiv ? sz : null), [rohMitEntwurf, e, sz, szAktiv]);
-  const pOhne = useMemo(() => (szAktiv ? prognose(rohMitEntwurf, e) : null), [rohMitEntwurf, e, szAktiv]);
+  // Ansicht: gleichmäßiger Ø (Standard) oder tagesgenau (Einnahmen nach Wochentag, Abgänge an ihren Tagen) — nur Anzeige, im Browser gemerkt
+  const tagesgenau = useSyncExternalStore(ansichtAbo, () => localStorage.getItem(ANSICHT_KEY) === "1", () => false);
+  const ansichtWechseln = (an: boolean) => {
+    setPin(null);
+    localStorage.setItem(ANSICHT_KEY, an ? "1" : "0");
+    window.dispatchEvent(new Event(ANSICHT_KEY));
+  };
+  const p = useMemo(() => prognose(rohMitEntwurf, e, szAktiv ? sz : null, { tagesgenau }), [rohMitEntwurf, e, sz, szAktiv, tagesgenau]);
+  const pOhne = useMemo(() => (szAktiv ? prognose(rohMitEntwurf, e, null, { tagesgenau }) : null), [rohMitEntwurf, e, szAktiv, tagesgenau]);
   const geaendert = JSON.stringify(e) !== JSON.stringify(gespeichert);
   // Angeklickter Tag im Diagramm + Sprung zum Eintrag darunter
   const [pin, setPin] = useState<{ datum: string; x: number } | null>(null);
@@ -175,9 +184,11 @@ export default function Liquiditaet({
     const vergangen = verlauf.filter((t) => t.datum < p.start);
     // Heutige Buchungen stecken schon im Startstand, gehören aber als "bezahlt" zum ersten Vorschau-Tag
     const heute = verlauf.find((t) => t.datum === p.start);
+    const flussAm = new Map((p.tagesFluss ?? []).map((f) => [f.datum, f]));
     const vorschau: DiagrammTag[] = p.tage.map((t, i) => ({
       ...t,
       ev: byDay.get(t.datum) ?? [],
+      ...(flussAm.has(t.datum) ? { fluss: flussAm.get(t.datum) } : {}),
       ...(i === 0 && heute?.zahlungen ? { zahlungen: heute.zahlungen } : {}),
       ...(i === 0 && heute?.buchungen.length ? { buchungen: heute.buchungen, weitere: heute.weitere } : {}),
     }));
@@ -244,7 +255,7 @@ export default function Liquiditaet({
     const idx = Number(state.activeTooltipIndex);
     if (!Number.isInteger(idx) || !chartData[idx]) return setPin(null);
     const toleranz = Math.max(2, Math.round(chartData.length / 40));
-    const hatInhalt = (t: DiagrammTag | undefined) => !!t && (t.ev.length > 0 || !!t.buchungen?.length);
+    const hatInhalt = (t: DiagrammTag | undefined) => !!t && (t.ev.length > 0 || !!t.buchungen?.length || !!t.fluss?.abgaenge.some((a) => a.betrag <= -GROSSER_ABGANG));
     let tag = chartData[idx];
     for (let d = 1; !hatInhalt(tag) && d <= toleranz; d++) {
       tag = hatInhalt(chartData[idx + d]) ? chartData[idx + d] : hatInhalt(chartData[idx - d]) ? chartData[idx - d] : tag;
@@ -492,6 +503,21 @@ export default function Liquiditaet({
             {fensterBis >= p.start && <span className="ml-2 inline-flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-blue-600" /> Vorschau</span>}
           </span>
           <span className="flex items-center gap-1">
+            <span
+              className="mr-1 flex items-center rounded-md border border-neutral-200 p-0.5"
+              title="Ø gleichmäßig: jeden Tag dieselben Ø-Einnahmen minus Ø-Abgänge. Tagesgenau: Einnahmen nach Wochentag, Gehälter, Kredit & Co. an den Tagen, an denen sie wirklich abgehen."
+            >
+              {([[false, "Ø gleichmäßig"], [true, "Tagesgenau"]] as const).map(([an, name]) => (
+                <button
+                  key={name}
+                  onClick={() => ansichtWechseln(an)}
+                  aria-pressed={tagesgenau === an}
+                  className={`rounded px-1.5 py-0.5 text-xs font-medium ${tagesgenau === an ? "bg-blue-600 text-white" : "text-neutral-600 hover:bg-neutral-100"}`}
+                >
+                  {name}
+                </button>
+              ))}
+            </span>
             <span className="mr-1 flex items-center rounded-md border border-neutral-200 p-0.5" title="Wie weit die Vorschau in die Zukunft rechnet">
               {HORIZONTE.map((h) => (
                 <button
@@ -665,6 +691,7 @@ export default function Liquiditaet({
                       <div className="font-semibold">{deDate(d.datum)}: {eur(d.saldo ?? d.ist ?? 0)}</div>
                       {pOhne && ohneAm.has(d.datum) && <div className="text-neutral-500">ohne Was-wäre-wenn: {eur(ohneAm.get(d.datum) ?? 0)}</div>}
                       <TagesBuchungen tag={d} />
+                      {d.fluss && <TagesFluss f={d.fluss} />}
                       {!!d.buchungen?.length && d.saldo !== undefined && d.ev.length > 0 && (
                         <div className="pt-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">Noch geplant · bis Tagesende abgezogen</div>
                       )}
@@ -787,7 +814,10 @@ export default function Liquiditaet({
           <span className="inline-flex items-center gap-1"><span className="font-semibold">≈</span> = Schätzung</span>
         </div>
         <p className="mt-2 text-xs text-neutral-500">
-          Täglich: + Ø Einnahmen − Ø laufende Abgänge. Stufen = Lieferantenzahlungen, Einfuhrabgaben und Steuertermine; die Marken oben zeigen,
+          {tagesgenau
+            ? "Tagesgenau: Einnahmen nach Wochentag (am Wochenende bucht die Bank nichts, montags mehr), laufende Abgänge an den Tagen im Monat, an denen sie in den letzten Monaten abgingen (Gehälter, Krankenkassen und Miete an ihren Abgangstagen auf der Targobank, Ende/Anfang des Monats) — Summe wie beim Ø, nur das Wann ist echt. "
+            : "Täglich: + Ø Einnahmen − Ø laufende Abgänge. "}
+          Stufen = Lieferantenzahlungen, Einfuhrabgaben und Steuertermine; die Marken oben zeigen,
           wann welche Steuer abgeht (Maus darüber für Details). Ein Klick auf einen Termin im Diagramm hält die Liste fest, von dort springst du zum Eintrag.
           Mit dem Pfeil nach links siehst du die Vergangenheit: echter Kontostand der Sparkasse am Tagesende{verlauf[0] ? ` ab ${deDate(verlauf[0].datum)}` : ""}, ohne PayPal.
           Die lila gestrichelte Linie ab dem angeklickten Tag zeigt die danach noch offenen Lieferantenschulden (Amanda + Ebru/Raten inkl. ≈ Ware in Produktion, ohne künftige Nachbestellungen).
@@ -2029,6 +2059,38 @@ function ZahlungsListe({ zeilen, zeigen, von, bis, onWaehlen }: { zeilen: ZahlZe
 }
 
 /** Größte Buchungen eines vergangenen Tages. */
+const ANSICHT_KEY = "liq-tagesgenau";
+const ansichtAbo = (cb: () => void) => {
+  window.addEventListener(ANSICHT_KEY, cb);
+  window.addEventListener("storage", cb);
+  return () => {
+    window.removeEventListener(ANSICHT_KEY, cb);
+    window.removeEventListener("storage", cb);
+  };
+};
+
+/** Ab diesem Betrag steht ein laufender Abgang einzeln in der Tagesliste (tagesgenaue Ansicht). */
+const GROSSER_ABGANG = 500;
+
+/** Tagesgenaue Ansicht: Einnahmen des Tages + laufende Abgänge (große einzeln, kleine zusammengefasst). */
+function TagesFluss({ f }: { f: TagesFlussTag }) {
+  const gross = f.abgaenge.filter((a) => a.betrag <= -GROSSER_ABGANG);
+  const klein = f.abgaenge.filter((a) => a.betrag > -GROSSER_ABGANG).reduce((s, a) => s + a.betrag, 0);
+  return (
+    <div className="space-y-0.5 border-t border-neutral-100 pt-1 text-neutral-600">
+      <div className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">Laufend (geschätzt nach Muster)</div>
+      <div><span className="tabular-nums font-medium text-emerald-700">+{eur(f.einnahmen)}</span> Einnahmen{f.einnahmen < 1 ? " (Wochenende — Bank bucht nicht)" : ""}</div>
+      {gross.map((a) => (
+        <div key={a.kategorie}>
+          <span className="tabular-nums font-medium text-neutral-900">−{eur(-a.betrag)}</span>{" "}
+          {a.kategorie === "umbuchung_gehalt" ? "Gehälter, Krankenkassen, Miete (über Targobank)" : KATEGORIE_BY_KEY[a.kategorie]?.label ?? a.kategorie}
+        </div>
+      ))}
+      {klein < -1 && <div><span className="tabular-nums font-medium text-neutral-900">−{eur(-klein)}</span> kleinere laufende Abgänge</div>}
+    </div>
+  );
+}
+
 function TagesBuchungen({ tag }: { tag: DiagrammTag }) {
   if (!tag.buchungen?.length) return null;
   // Erster Vorschau-Tag (heute): diese Buchungen sind schon passiert und stecken im Startstand — nicht nochmal abgezogen
@@ -2087,6 +2149,7 @@ function TagPopup({
       </div>
       <div className="px-1">
         <TagesBuchungen tag={tag} />
+        {tag.fluss && <TagesFluss f={tag.fluss} />}
         {!!tag.buchungen?.length && (
           <Link href="/finances/bank" className="mt-1 inline-block text-neutral-500 underline decoration-dotted underline-offset-2 hover:text-neutral-900">
             Alle Kontoumsätze
