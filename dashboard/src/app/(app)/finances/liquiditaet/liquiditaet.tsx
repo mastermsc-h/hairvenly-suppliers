@@ -5,12 +5,12 @@ import Link from "next/link";
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { KATEGORIE_BY_KEY } from "@/lib/bank/kategorien";
-import { kontoZweck } from "@/lib/bank/konten";
 import { LIQ_DEFAULTS, SZENARIO_STANDARD, VERSAND_FRUEHESTENS_TAGE, bestellTage, ZOLL_NACH_VERSAND_TAGE, prognose, zahlGruppe, zerlegeRateSchluessel, type Ereignis, type LiqAktion, type LiqEinstellungen, type LiqRohdaten, type LiqSzenario, type VerlaufTag, type ZahlGruppe } from "@/lib/liquiditaet/rechnung";
 import { SYMBOLE, TerminSymbol, symbolTyp, type SymbolTyp } from "./termin-symbol";
 import { AMPEL_STIL } from "../../orders/liquiditaet-badge";
 import EinfuhrRechnung from "./einfuhr-rechnung";
 import ZahlTermin, { type TerminEntwurf } from "./zahl-termin";
+import Kennzahlen from "./kennzahlen";
 import { saveLiquiditaetEinstellungen, setZahlTermin } from "@/lib/actions/liquiditaet";
 import type { VorschauVergleich } from "@/lib/liquiditaet/vergleich";
 import { schuldenAbbau, type SchuldenPfad } from "@/lib/liquiditaet/schuldenabbau";
@@ -169,8 +169,6 @@ export default function Liquiditaet({
     };
   };
 
-  const laufendMonat = (p.laufendProTag * 365) / 12;
-  const freiProTag = p.einnahmenProTag + p.laufendProTag;
   const alleTage = useMemo<DiagrammTag[]>(() => {
     const byDay = new Map<string, Ereignis[]>();
     for (const ev of p.ereignisse) byDay.set(ev.datum, [...(byDay.get(ev.datum) ?? []), ev]);
@@ -458,55 +456,8 @@ export default function Liquiditaet({
 
       {vergleich && <VergleichBox v={vergleich} />}
 
-      {/* Kennzahlen */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-        <Kachel
-          label={p.paypal?.eingerechnet ? "Sparkasse + PayPal" : "Kontostand Sparkasse"}
-          value={eur(p.startSaldoGesamt)}
-          sub={
-            <span className="flex flex-wrap justify-center gap-x-3 gap-y-1">
-              {roh.konten.map((k) => {
-                const bank = roh.bankSalden.find((b) => b.iban === k.iban);
-                const zweck = kontoZweck(k.iban);
-                return (
-                  <span key={k.iban} className="inline-block">
-                    …{k.iban.slice(-4)} {eur(k.saldo)}
-                    {bank && Math.abs(bank.saldo - k.saldo) > 1 ? ` (Bank ${eur(bank.saldo)})` : ""}
-                    {zweck && <span className="block text-[10px] text-neutral-400">{zweck}</span>}
-                  </span>
-                );
-              })}
-            </span>
-          }
-        />
-        <Kachel
-          label="Ø Einnahmen / Tag"
-          value={eur(p.einnahmenProTag)}
-          sub={
-            <>
-              {eur((p.einnahmenProTag * 365) / 12)} / Monat
-              {p.einnahmenBereinigung.aktionImBasis > 0 && (
-                <span className="block" title={`Roh-Ø ${eur(p.einnahmenBereinigung.roh)}/Tag — Aktionen laufen als eigener Posten`}>
-                  ohne Aktions-Mehrumsatz ({eur(p.einnahmenBereinigung.aktionImBasis)}) im Basiszeitraum
-                </span>
-              )}
-            </>
-          }
-          tone="green"
-        />
-        <Kachel
-          label="Ø laufende Abgänge"
-          value={eur(-laufendMonat)}
-          sub={
-            <>
-              pro Monat (ohne Ware &amp; Steuern)
-              {p.laufendEinmalig > 0 && <span className="block">ohne Einmaliges ({eur(p.laufendEinmalig)}) im Basiszeitraum</span>}
-            </>
-          }
-        />
-        <Kachel label="Frei pro Tag" value={eur(freiProTag)} sub="vor Lieferanten & Steuern" tone={freiProTag >= 0 ? "green" : "red"} />
-        <Kachel label="Tiefpunkt" value={eur(p.tiefpunkt.saldo)} sub={deDate(p.tiefpunkt.datum)} tone={p.tiefpunkt.saldo < 0 ? "red" : p.tiefpunkt.saldo < e.puffer ? "amber" : "green"} />
-      </div>
+      {/* Kennzahlen — Klick öffnet die Herleitung */}
+      <Kennzahlen roh={roh} p={p} e={e} />
       {p.paypal && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-white px-4 py-2 text-sm">
           <span className="text-neutral-600">
@@ -1989,17 +1940,6 @@ function Schalter({ label, checked, onChange }: { label: string; checked: boolea
       <input type="checkbox" checked={checked} onChange={(ev) => onChange(ev.target.checked)} className="h-4 w-4 rounded border-neutral-300" />
       {label}
     </label>
-  );
-}
-
-function Kachel({ label, value, sub, tone = "neutral" }: { label: string; value: string; sub?: React.ReactNode; tone?: "green" | "red" | "amber" | "neutral" }) {
-  const color = { green: "text-emerald-700", red: "text-red-700", amber: "text-amber-700", neutral: "text-neutral-900" }[tone];
-  return (
-    <div className="bg-neutral-50 rounded-xl p-3 text-center">
-      <div className="text-xs font-medium text-neutral-500 uppercase tracking-wide">{label}</div>
-      <div className={`text-lg font-bold mt-1 tabular-nums ${color}`}>{value}</div>
-      {sub && <div className="text-[11px] text-neutral-400 mt-0.5 leading-tight">{sub}</div>}
-    </div>
   );
 }
 

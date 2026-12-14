@@ -182,12 +182,41 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
   const laufendMap = new Map<string, number>();
   let einnahmen = 0;
   let andereLieferanten = 0;
+  // Aufschlüsselung je Kategorie + Konto (für die Info-Fenster der Kennzahlen)
+  const einnahmenDetailMap = new Map<string, number>();
+  const laufendDetailMap = new Map<string, number>();
+  const plus = (m: Map<string, number>, key: string, v: number) => m.set(key, (m.get(key) ?? 0) + v);
   for (const t of imBasis) {
     const k = t.kategorie ?? "unklar";
-    if (gruppe(k) === "einnahmen") einnahmen += t.amount;
-    else if (istLaufend(k)) laufendMap.set(k, (laufendMap.get(k) ?? 0) + t.amount);
-    else if (k === "aus_wareneinkauf" && !istAmandaZahlung(t.counterparty_name, t.purpose)) andereLieferanten += t.amount;
+    if (gruppe(k) === "einnahmen") {
+      einnahmen += t.amount;
+      plus(einnahmenDetailMap, `${k}|${t.account_iban}`, t.amount);
+    } else if (istLaufend(k)) {
+      laufendMap.set(k, (laufendMap.get(k) ?? 0) + t.amount);
+      plus(laufendDetailMap, `${k}|${t.account_iban}`, t.amount);
+    } else if (k === "aus_wareneinkauf" && !istAmandaZahlung(t.counterparty_name, t.purpose)) andereLieferanten += t.amount;
   }
+  const detail = (m: Map<string, number>) =>
+    [...m.entries()].map(([key, summe]) => {
+      const [kategorie, iban] = key.split("|");
+      return { kategorie, iban, summe: Math.round(summe * 100) / 100 };
+    });
+  // Gehaltskonto (Targobank): wofür der Übertrag von der Sparkasse ausgegeben wurde — nur zur Erklärung,
+  // zählt nicht extra (sonst doppelt: Übertrag + Ausgabe)
+  const gehaltMap = new Map<string, number>();
+  let gehaltEingang = 0;
+  for (const t of alleTx) {
+    if (!t.account_iban || istGeschaeftskonto(t.account_iban) || t.booking_date < basisVon || t.booking_date > basisBis) continue;
+    const betrag = Number(t.amount);
+    if (betrag > 0) gehaltEingang += betrag;
+    else plus(gehaltMap, t.kategorie ?? "unklar", betrag);
+  }
+  const gehaltskonto = gehaltMap.size
+    ? {
+        eingang: Math.round(gehaltEingang * 100) / 100,
+        ausgaben: [...gehaltMap.entries()].map(([kategorie, summe]) => ({ kategorie, summe: Math.round(summe * 100) / 100 })).sort((a, b) => a.summe - b.summe),
+      }
+    : null;
   const monatsWerte = [...monate, aktMonat].map((m) => {
     const bis = m === aktMonat ? saldoStand : monatsEnde(m);
     const von = `${m}-01` < datenAb ? datenAb : `${m}-01`;
@@ -385,6 +414,11 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
       laufend: [...laufendMap.entries()].map(([kategorie, summe]) => ({ kategorie, summe: Math.round(summe * 100) / 100 })).sort((a, b) => a.summe - b.summe),
       andereLieferanten: Math.round(andereLieferanten * 100) / 100,
       monatsWerte,
+      von: basisVon,
+      bis: basisBis,
+      einnahmenDetail: detail(einnahmenDetailMap),
+      laufendDetail: detail(laufendDetailMap),
+      gehaltskonto,
     },
     fxAuto,
     bestellungen,

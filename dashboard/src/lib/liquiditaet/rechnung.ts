@@ -638,6 +638,14 @@ export interface LiqRohdaten {
     laufend: Array<{ kategorie: string; summe: number }>; // Summen (negativ)
     andereLieferanten: number; // Summe Wareneinkauf ohne Amanda (negativ)
     monatsWerte: Array<{ monat: string; einnahmen: number; tage: number }>;
+    /** Basiszeitraum (YYYY-MM-DD) — fehlt bei alten Rohdaten. */
+    von?: string;
+    bis?: string;
+    /** Einnahmen / laufende Abgänge je Kategorie und Konto (nur zur Erklärung). */
+    einnahmenDetail?: Array<{ kategorie: string; iban: string; summe: number }>;
+    laufendDetail?: Array<{ kategorie: string; iban: string; summe: number }>;
+    /** Gehaltskonto (Targobank) im Basiszeitraum: Eingänge (= Überträge) und wofür sie ausgegeben wurden. */
+    gehaltskonto?: { eingang: number; ausgaben: Array<{ kategorie: string; summe: number }> } | null;
   };
   fxAuto: { kurs: number; datum: string } | null;
   bestellungen: LiqBestellung[];
@@ -858,6 +866,8 @@ export interface PrognoseErgebnis {
   einnahmenBereinigung: { roh: number; aktionImBasis: number; flauteTageImBasis: number };
   /** Summe der Flaute nach der Aktion im Vorschau-Zeitraum (negativ). */
   nachlaufSumme: number;
+  /** Flaute je Tag (negativ) — für die Herleitung des Tiefpunkts. */
+  nachlaufTage?: Array<{ datum: string; betrag: number }>;
   laufendProTag: number; // negativ
   andereLieferantenProTag: number; // negativ (nur wenn eingerechnet)
   ustBasis: number;
@@ -1930,6 +1940,7 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
     laufendEinmalig: r2(einmalig),
     einnahmenBereinigung: { roh: normal.roh, aktionImBasis: normal.aktionImBasis, flauteTageImBasis: normal.flauteTageImBasis },
     nachlaufSumme: r2([...plan.einnahmenKorrektur.values()].reduce((s, x) => s + x, 0)),
+    nachlaufTage: [...plan.einnahmenKorrektur.entries()].map(([datum, betrag]) => ({ datum, betrag })),
     laufendProTag,
     andereLieferantenProTag: r2(andereGesamtProTag),
     ustBasis: plan.ustBasis,
