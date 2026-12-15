@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { KATEGORIE_BY_KEY } from "@/lib/bank/kategorien";
-import { LIQ_DEFAULTS, SZENARIO_STANDARD, VERSAND_FRUEHESTENS_TAGE, bestellTage, ZOLL_NACH_VERSAND_TAGE, prognose, zahlGruppe, zerlegeRateSchluessel, type Ereignis, type LiqAktion, type LiqEinstellungen, type LiqRohdaten, type LiqSzenario, type TagesFlussTag, type VerlaufTag, type ZahlGruppe } from "@/lib/liquiditaet/rechnung";
+import { LIQ_DEFAULTS, SZENARIO_STANDARD, VERSAND_FRUEHESTENS_TAGE, bestellTage, flauteAbschnitte, ZOLL_NACH_VERSAND_TAGE, prognose, zahlGruppe, zerlegeRateSchluessel, type Ereignis, type LiqAktion, type LiqEinstellungen, type LiqRohdaten, type LiqSzenario, type TagesFlussTag, type VerlaufTag, type ZahlGruppe } from "@/lib/liquiditaet/rechnung";
 import { SYMBOLE, TerminSymbol, symbolTyp, type SymbolTyp } from "./termin-symbol";
 import { AMPEL_STIL } from "../../orders/liquiditaet-badge";
 import EinfuhrRechnung from "./einfuhr-rechnung";
@@ -399,6 +399,9 @@ export default function Liquiditaet({
     e.aktion && set("aktion", { ...e.aktion, ...patch });
   // Alle Aktionen (Black Friday + weitere) für die Knöpfe und Flächen im Diagramm
   const alleAktionen = [...(e.aktion ? [e.aktion] : []), ...(e.weitereAktionen ?? [])];
+  // Flaute nach der Aktion: weniger Einnahmen pro Tag in der Kurve (Fläche + Tooltip)
+  const flaute = flauteAbschnitte(e, p.start, p.tage.at(-1)?.datum ?? p.start);
+  const flauteAm = (d: string) => flaute.find((f) => f.von <= d && f.bis >= d) ?? null;
   const offenAmanda = p.bestellungen.filter((b) => !b.bezahlt).reduce((s, b) => s + b.betragEur, 0);
   const ebruGeschaetztUsd = (roh.ratenPositionen ?? []).filter((x) => x.geschaetzt).reduce((s, x) => s + x.restUsd, 0);
   const einfuhrAndereSumme = p.einfuhrAndere.reduce((s, b) => s + (b.einfuhr ? b.einfuhr.eust + b.einfuhr.zoll : 0), 0);
@@ -714,6 +717,12 @@ export default function Liquiditaet({
                       {pOhne && ohneAm.has(d.datum) && <div className="text-neutral-500">ohne Was-wäre-wenn: {eur(ohneAm.get(d.datum) ?? 0)}</div>}
                       <TagesBuchungen tag={d} />
                       {d.fluss && <TagesFluss f={d.fluss} />}
+                      {!d.fluss && d.datum >= p.start && flauteAm(d.datum) && (
+                        <div className="text-amber-700">
+                          Einnahmen heute ≈ {eur(p.einnahmenProTag * (flauteAm(d.datum)?.faktor ?? 1))} statt {eur(p.einnahmenProTag)} (Flaute {Math.round((flauteAm(d.datum)?.faktor ?? 1) * 100)} %)
+                          · frei {eur(p.einnahmenProTag * (flauteAm(d.datum)?.faktor ?? 1) + p.laufendProTag)}
+                        </div>
+                      )}
                       {!!d.buchungen?.length && d.saldo !== undefined && d.ev.length > 0 && (
                         <div className="pt-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">Noch geplant · bis Tagesende abgezogen</div>
                       )}
@@ -748,6 +757,21 @@ export default function Liquiditaet({
                     stroke="#10b981"
                     strokeOpacity={0.3}
                     label={k === 0 ? { value: a.label, position: "insideBottom", fontSize: 10, fill: "#047857" } : undefined}
+                  />
+                ))}
+              {/* Flaute nach der Aktion: gelbe Fläche, Einnahmen pro Tag darunter */}
+              {flaute
+                .filter((f) => f.bis >= fensterVon && f.von <= fensterBis)
+                .map((f) => (
+                  <ReferenceArea
+                    key={`flaute-${f.von}`}
+                    x1={f.von < fensterVon ? fensterVon : f.von}
+                    x2={f.bis > fensterBis ? fensterBis : f.bis}
+                    fill="#f59e0b"
+                    fillOpacity={0.08}
+                    stroke="#f59e0b"
+                    strokeOpacity={0.25}
+                    label={{ value: `Flaute ${Math.round(f.faktor * 100)} % · ${eur(p.einnahmenProTag * f.faktor)}/Tag`, position: "insideTopLeft", offset: 58, fontSize: 10, fill: "#b45309" }}
                   />
                 ))}
               <ReferenceLine y={0} stroke="#dc2626" strokeWidth={1.5} />

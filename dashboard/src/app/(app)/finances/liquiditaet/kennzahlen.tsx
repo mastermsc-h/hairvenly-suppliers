@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowDownRight, Info, Landmark, PiggyBank, TrendingDown, TrendingUp, X, type LucideIcon } from "lucide-react";
 import { KATEGORIE_BY_KEY } from "@/lib/bank/kategorien";
 import { kontoZweck } from "@/lib/bank/konten";
-import type { LiqEinstellungen, LiqRohdaten, PrognoseErgebnis } from "@/lib/liquiditaet/rechnung";
+import { flauteAbschnitte, type LiqEinstellungen, type LiqRohdaten, type PrognoseErgebnis } from "@/lib/liquiditaet/rechnung";
 
 /** Die fünf Kennzahlen oben auf der Liquiditätsseite — jede mit (i): Klick öffnet die Herleitung. */
 
@@ -39,6 +39,16 @@ export default function Kennzahlen({
   const laufendMonat = p.laufendProTag * MONAT;
   const freiProTag = p.einnahmenProTag + p.laufendProTag;
   const tiefTon: Ton = p.tiefpunkt.saldo < 0 ? "red" : p.tiefpunkt.saldo < e.puffer ? "amber" : "green";
+  // Läuft gerade eine Flaute nach der Aktion (z. B. Dezember nach Black Friday)? Dann landet weniger pro Tag in der Kurve.
+  const ende = p.tage.at(-1)?.datum ?? p.start;
+  const flaute = flauteAbschnitte(e, p.start, ende);
+  const jetzt = flaute.find((f) => f.von <= p.start && f.bis >= p.start) ?? null;
+  const jetztZeile = (betrag: number) =>
+    jetzt && (
+      <span className="mt-0.5 block font-medium text-amber-700">
+        bis {deDate(jetzt.bis)}: {eur(betrag)} (Flaute {Math.round(jetzt.faktor * 100)} %)
+      </span>
+    );
 
   const kacheln: Array<{ key: string; label: string; icon: LucideIcon; value: string; sub: ReactNode; ton: Ton; titel: string; info: ReactNode }> = [
     {
@@ -70,10 +80,11 @@ export default function Kennzahlen({
         <>
           {eur(p.einnahmenProTag * MONAT)} / Monat
           {p.einnahmenBereinigung.aktionImBasis > 0 && <span className="block">ohne Aktions-Mehrumsatz ({eur(p.einnahmenBereinigung.aktionImBasis)})</span>}
+          {jetzt && jetztZeile(p.einnahmenProTag * jetzt.faktor)}
         </>
       ),
       titel: "Woraus die Einnahmen bestehen",
-      info: <EinnahmenInfo roh={roh} p={p} />,
+      info: <EinnahmenInfo roh={roh} p={p} flaute={flaute} />,
     },
     {
       key: "laufend",
@@ -96,9 +107,14 @@ export default function Kennzahlen({
       icon: PiggyBank,
       value: eur(freiProTag),
       ton: freiProTag >= 0 ? "green" : "red",
-      sub: "vor Lieferanten & Steuern",
+      sub: (
+        <>
+          vor Lieferanten &amp; Steuern
+          {jetzt && jetztZeile(p.einnahmenProTag * jetzt.faktor + p.laufendProTag)}
+        </>
+      ),
       titel: "Was jeden Tag übrig bleibt — und wofür es gebraucht wird",
-      info: <FreiInfo p={p} />,
+      info: <FreiInfo p={p} zeitraeume={flaute} />,
     },
     {
       key: "tief",
@@ -268,7 +284,7 @@ function KontoInfo({ roh, p }: { roh: LiqRohdaten; p: PrognoseErgebnis }) {
   );
 }
 
-function EinnahmenInfo({ roh, p }: { roh: LiqRohdaten; p: PrognoseErgebnis }) {
+function EinnahmenInfo({ roh, p, flaute }: { roh: LiqRohdaten; p: PrognoseErgebnis; flaute: Array<{ von: string; bis: string; faktor: number }> }) {
   const tage = Math.max(1, roh.basis.tage);
   const bereinigung = p.einnahmenBereinigung;
   const gruppen = nachKategorie(roh.basis.einnahmenDetail ?? []);
@@ -291,6 +307,7 @@ function EinnahmenInfo({ roh, p }: { roh: LiqRohdaten; p: PrognoseErgebnis }) {
           <Z stark l="Ø Einnahmen pro Tag" sub={`= ${eur(p.einnahmenProTag * MONAT)} pro Monat`} r={eur(p.einnahmenProTag)} />
         </Abschnitt>
       )}
+      <ZeitraeumeProTag p={p} flaute={flaute} />
       <Abschnitt titel="Pro Monat (Konto)">
         {roh.basis.monatsWerte.map((m) => (
           <Z key={m.monat} l={`${monatLabel(m.monat)}${m.monat === roh.heute.slice(0, 7) ? ` (bis ${deDate(roh.saldoStand)})` : ""}`} r={<>{eur(m.einnahmen / m.tage)} <span className="text-xs text-neutral-400">/ Tag · {eur(m.einnahmen)}</span></>} />
@@ -379,7 +396,50 @@ function abgaengeBis(p: PrognoseErgebnis, bis: string) {
   return { posten: [...sum.entries()].sort((a, b) => a[1] - b[1]), aktion, flaute };
 }
 
-function FreiInfo({ p }: { p: PrognoseErgebnis }) {
+/** Pro Tag je Zeitraum: Normalwert und die Flaute-Abschnitte nach der Aktion, wie sie in der Kurve landen. */
+function ZeitraeumeProTag({ p, flaute }: { p: PrognoseErgebnis; flaute: Array<{ von: string; bis: string; faktor: number }> }) {
+  if (!flaute.length) return null;
+  const ende = p.tage.at(-1)?.datum ?? p.start;
+  const tagVor = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+  const tagNach = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+  const zeilen: Array<{ von: string; bis: string; faktor: number }> = [];
+  let ab = p.start;
+  for (const f of flaute) {
+    if (f.von > ab) zeilen.push({ von: ab, bis: tagVor(f.von), faktor: 1 });
+    zeilen.push(f);
+    ab = tagNach(f.bis);
+  }
+  if (ab <= ende) zeilen.push({ von: ab, bis: ende, faktor: 1 });
+  return (
+    <Abschnitt titel="Pro Tag je Zeitraum (so landet es in der Kurve)">
+      <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-3 gap-y-0.5 text-xs tabular-nums">
+        <span className="text-neutral-400">Zeitraum</span>
+        <span className="text-right text-neutral-400">Umsatz</span>
+        <span className="text-right text-neutral-400">Einnahmen</span>
+        <span className="text-right text-neutral-400">Frei</span>
+        {zeilen.map((z) => {
+          const ein = p.einnahmenProTag * z.faktor;
+          const frei = ein + p.laufendProTag;
+          const flau = z.faktor < 1;
+          return (
+            <div key={z.von} className={`contents ${flau ? "text-amber-800" : "text-neutral-700"}`}>
+              <span>{deDate(z.von)} – {deDate(z.bis)}{flau ? " · Flaute" : ""}</span>
+              <span className="text-right">{Math.round(z.faktor * 100)} %</span>
+              <span className="text-right">{eur(ein)}</span>
+              <span className={`text-right font-medium ${frei < 0 ? "text-red-700" : ""}`}>{eur(frei)}</span>
+            </div>
+          );
+        })}
+      </div>
+      <Hinweis>
+        Nach Black Friday kaufen Kunden weniger (vorgezogen gekauft, Weihnachten, Januar). Die Prozente sind bei der Aktion eingestellt
+        (Vorjahr laut Konto) und gelten für die Einnahmen — laufende Abgänge bleiben gleich. Ändern unter „Aktionen“ → Flaute nach der Aktion.
+      </Hinweis>
+    </Abschnitt>
+  );
+}
+
+function FreiInfo({ p, zeitraeume }: { p: PrognoseErgebnis; zeitraeume: Array<{ von: string; bis: string; faktor: number }> }) {
   const frei = p.einnahmenProTag + p.laufendProTag;
   const ende = p.tage.at(-1)?.datum ?? p.start;
   const n = p.tage.length;
@@ -391,8 +451,9 @@ function FreiInfo({ p }: { p: PrognoseErgebnis }) {
       <Abschnitt titel="Rechnung pro Tag">
         <Z l="Ø Einnahmen" r={eur(p.einnahmenProTag)} ton="plus" />
         <Z l="Ø laufende Abgänge" r={`− ${eur(-p.laufendProTag)}`} ton="minus" />
-        <Z stark l="Frei pro Tag" sub={`≈ ${eur(frei * MONAT)} pro Monat`} r={eur(frei)} />
+        <Z stark l="Frei pro Tag" sub={`≈ ${eur(frei * MONAT)} pro Monat${zeitraeume.length ? " · Normalwert, ohne Flaute" : ""}`} r={eur(frei)} />
       </Abschnitt>
+      <ZeitraeumeProTag p={p} flaute={zeitraeume} />
       <Abschnitt titel={`Im Vorschau-Zeitraum (${deDate(p.start)} – ${deDate(ende)}, ${n} Tage)`}>
         <Z l="Frei angespart" sub={p.tagesFluss ? `${n} Tage, tagesgenau` : `${n} Tage × ${eur(frei)}`} r={eur(laufend)} ton="plus" />
         {aktion > 0 && <Z l="Aktionen (Mehrumsatz)" r={`+ ${eur(aktion)}`} ton="plus" />}

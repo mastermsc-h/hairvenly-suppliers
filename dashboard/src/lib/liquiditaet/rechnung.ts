@@ -1197,6 +1197,19 @@ export function normaleEinnahmen(roh: Pick<LiqRohdaten, "basis">, e: Pick<LiqEin
   return { proTag: r2(rest / tageNormal), roh: r2(rohProTag), aktionImBasis: r2(aktion), flauteTageImBasis: r2(flaute) };
 }
 
+/**
+ * Flaute-Abschnitte nach der Aktion (eingestellt bei der Aktion), auf [von, bis] gekürzt — für die Anzeige,
+ * wie viel pro Tag in der Kurve landet. Dieselbe Quelle wie 2c) in erstellePlan.
+ */
+export function flauteAbschnitte(e: Pick<LiqEinstellungen, "aktion">, von: string, bis: string): Array<{ von: string; bis: string; faktor: number }> {
+  const nl = e.aktion?.nachlauf;
+  if (!nl?.aktiv) return [];
+  return nl.abschnitte
+    .filter((ab) => ab.faktor >= 0 && ab.von <= ab.bis && ab.bis >= von && ab.von <= bis)
+    .map((ab) => ({ von: ab.von < von ? von : ab.von, bis: ab.bis > bis ? bis : ab.bis, faktor: ab.faktor }))
+    .sort((a, b) => a.von.localeCompare(b.von));
+}
+
 export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzenario | null = null): Plan {
   const start = plusTage(roh.saldoStand, 1) > roh.heute ? roh.heute : plusTage(roh.saldoStand, 1);
   const ende = plusTage(start, e.horizontTage);
