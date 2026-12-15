@@ -144,6 +144,8 @@ export default function Liquiditaet({
   const [zurueck, setZurueck] = useState(0);
   // Eingeblendete Zahlungsarten (Balken + Liste unter dem Diagramm)
   const [zeigen, setZeigen] = useState<ZahlGruppe[]>([]);
+  // Flaute-Zeiträume (weniger Einnahmen nach der Aktion) im Chart — nur auf Wunsch, sonst zu unruhig (User 15.12.2026)
+  const [flauteZeigen, setFlauteZeigen] = useState(false);
 
   const set = <K extends keyof LiqEinstellungen>(k: K, v: LiqEinstellungen[K]) => {
     setE((prev) => ({ ...prev, [k]: v }));
@@ -606,6 +608,16 @@ export default function Liquiditaet({
               ausblenden
             </button>
           )}
+          {flaute.length > 0 && (
+            <button
+              onClick={() => setFlauteZeigen((v) => !v)}
+              aria-pressed={flauteZeigen}
+              title="Zeiträume nach der Aktion, in denen weniger Einnahmen pro Tag in die Kurve kommen (Einstellung bei der Aktion)"
+              className={`ml-2 rounded-full border border-amber-500 px-2.5 py-0.5 font-medium transition-colors ${flauteZeigen ? "bg-amber-500 text-white" : "bg-white text-amber-700 hover:bg-amber-50"}`}
+            >
+              Flaute nach Aktion
+            </button>
+          )}
         </div>
         <AktionenLeiste
           aktionen={alleAktionen}
@@ -760,7 +772,7 @@ export default function Liquiditaet({
                   />
                 ))}
               {/* Flaute nach der Aktion: gelbe Fläche, Einnahmen pro Tag darunter */}
-              {flaute
+              {flauteZeigen && flaute
                 .filter((f) => f.bis >= fensterVon && f.von <= fensterBis)
                 .map((f) => (
                   <ReferenceArea
