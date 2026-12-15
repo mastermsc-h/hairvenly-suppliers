@@ -112,6 +112,9 @@ export interface LiqEinstellungen {
   steuerNachzahlungen: LiqSteuerNachzahlung[];
   /** Einmalige Kosten im Basiszeitraum, die nicht wiederkehren (z.B. Bonus Mitarbeiter Nov. 2026) — aus dem Ø laufender Abgänge raus. */
   einmaligeKosten: Array<{ monat: string; betrag: number; notiz: string }>;
+  /** Gehaltsänderungen ab einem Tag (Brutto/Monat, + Erhöhung/Neueinstellung, − Kündigung) — ändern die laufenden Abgänge
+   *  um Brutto × AG_FAKTOR. Was davon schon im Basiszeitraum steckt, wird nicht doppelt gezählt. */
+  personalAenderungen: Array<{ ab: string; bruttoMonat: number; notiz: string }>;
   /** @deprecated alte Einzel-Einstellung (bis 19.11.2026) → steuerNachzahlungen */
   steuerNachzahlung?: LiqSteuerNachzahlung | null;
 }
@@ -333,6 +336,7 @@ export const LIQ_DEFAULTS: LiqEinstellungen = {
   weitereAktionen: [],
   steuerNachzahlungen: [],
   einmaligeKosten: [],
+  personalAenderungen: [],
 };
 
 export function mitDefaults(e: Partial<LiqEinstellungen> | null | undefined): LiqEinstellungen {
@@ -884,6 +888,10 @@ export interface PrognoseErgebnis {
   start: string;
   /** Vorgemerkte Umsätze der Bank und wie sie zählen (ersetzt Schätzung / eingerechnet / steckt im Ø). */
   vorgemerkt?: VorgemerktInfo[];
+  /** Gehaltsänderungen und ihre Wirkung auf die laufenden Abgänge. */
+  personal?: PersonalZeile[];
+  /** Summe der Gehaltsänderungen im Vorschau-Zeitraum (negativ = mehr Kosten). */
+  personalSumme?: number;
   fx: number;
   fxQuelle: "auto" | "manuell" | "standard";
   einnahmenProTag: number;
@@ -1208,6 +1216,51 @@ export function flauteAbschnitte(e: Pick<LiqEinstellungen, "aktion">, von: strin
     .filter((ab) => ab.faktor >= 0 && ab.von <= ab.bis && ab.bis >= von && ab.von <= bis)
     .map((ab) => ({ von: ab.von < von ? von : ab.von, bis: ab.bis > bis ? bis : ab.bis, faktor: ab.faktor }))
     .sort((a, b) => a.von.localeCompare(b.von));
+}
+
+/** Arbeitgeberkosten je Euro Brutto: Brutto + Arbeitgeber-Anteil Sozialversicherung (~21 %). Lohnsteuer steckt im Brutto. */
+export const AG_FAKTOR = 1.21;
+
+export interface PersonalZeile {
+  ab: string;
+  bruttoMonat: number;
+  notiz: string;
+  /** Änderung der laufenden Abgänge pro Monat (negativ = mehr Kosten). */
+  kostenMonat: number;
+  /** Anteil, der schon im Ø des Basiszeitraums steckt (0–1). */
+  imBasis: number;
+}
+
+/**
+ * Gehaltsänderungen → Korrektur der laufenden Abgänge je Tag. Eine Änderung mitten im Basiszeitraum steckt dort schon
+ * anteilig im Ø (Erhöhung ab 01.11. bei Basis Sep–Nov: 1/3) — nur der Rest kommt dazu.
+ */
+export function personalKorrektur(
+  roh: Pick<LiqRohdaten, "basis">,
+  e: Pick<LiqEinstellungen, "personalAenderungen">,
+  start: string,
+  ende: string,
+): { proTag: Map<string, number>; zeilen: PersonalZeile[] } {
+  const proTag = new Map<string, number>();
+  const zeilen: PersonalZeile[] = [];
+  const m = roh.basis.monate;
+  const bVon = m.length ? `${m[0]}-01` : null;
+  const bBis = m.length ? plusTage(`${naechsterMonat(m.at(-1) as string)}-01`, -1) : null;
+  for (const a of e.personalAenderungen ?? []) {
+    if (!a || !/^\d{4}-\d{2}-\d{2}$/.test(a.ab) || !Number.isFinite(a.bruttoMonat) || a.bruttoMonat === 0) continue;
+    const kostenMonat = r2(-a.bruttoMonat * AG_FAKTOR);
+    let imBasis = 0;
+    if (bVon && bBis) {
+      const tage = tageZwischen(bVon, bBis) + 1;
+      const ab = a.ab < bVon ? bVon : a.ab;
+      imBasis = ab > bBis ? 0 : (tageZwischen(ab, bBis) + 1) / tage;
+    }
+    zeilen.push({ ab: a.ab, bruttoMonat: a.bruttoMonat, notiz: a.notiz, kostenMonat, imBasis: r2(imBasis) });
+    const tag = (kostenMonat * (1 - imBasis) * 12) / 365;
+    if (Math.abs(tag) < 0.005) continue;
+    for (let d = a.ab > start ? a.ab : start; d <= ende; d = plusTage(d, 1)) proTag.set(d, r2((proTag.get(d) ?? 0) + tag));
+  }
+  return { proTag, zeilen: zeilen.sort((x, y) => x.ab.localeCompare(y.ab)) };
 }
 
 export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzenario | null = null): Plan {
@@ -2070,17 +2123,23 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
     ? tagesFluss(roh, e, plan.start, plan.ende, einnahmenProTag, laufendProTag, e.andereLieferantenEinrechnen ? andereGesamtProTag : 0, plan.einnahmenKorrektur)
     : null;
   const korrektur = tg?.korrektur ?? plan.einnahmenKorrektur;
+  // Gehaltsänderungen (Erhöhung/Kündigung) als Korrektur der laufenden Abgänge — getrennt von der Flaute (Anzeige)
+  const personal = personalKorrektur(roh, e, plan.start, plan.ende);
+  const korrGesamt = new Map(korrektur);
+  for (const [d, k] of personal.proTag) korrGesamt.set(d, r2((korrGesamt.get(d) ?? 0) + k));
+  const flauteRoh = new Map(plan.einnahmenKorrektur);
+  for (const [d, k] of personal.proTag) flauteRoh.set(d, r2((flauteRoh.get(d) ?? 0) + k));
   let glaettung: Glaettung | null = null;
   if (szenario?.glaetten) {
-    const g = glaetteLieferanten(plan.ereignisse, startSaldo, plan.start, plan.ende, proTag, korrektur, e.puffer, Math.max(100, szenario.minTeilEur), tg?.fluss ?? null);
+    const g = glaetteLieferanten(plan.ereignisse, startSaldo, plan.start, plan.ende, proTag, korrGesamt, e.puffer, Math.max(100, szenario.minTeilEur), tg?.fluss ?? null);
     plan.ereignisse = g.ereignisse;
     glaettung = g.info;
     if (g.info.offenAmEnde > 0) plan.hinweise.push(`Szenario „Lieferanten glätten“: ${Math.round(g.info.offenAmEnde).toLocaleString("de-DE")} € Lieferantenzahlungen passen nicht mehr in den Vorschau-Zeitraum, ohne die Reserve zu unterschreiten — sie fehlen in der Kurve und bleiben offen.`);
   }
-  const sim = simuliere(startSaldo, plan.start, plan.ende, proTag, plan.ereignisse, korrektur, tg?.fluss ?? null);
+  const sim = simuliere(startSaldo, plan.start, plan.ende, proTag, plan.ereignisse, korrGesamt, tg?.fluss ?? null);
   const simAndere = e.andereLieferantenEinrechnen
     ? sim
-    : simuliere(startSaldo, plan.start, plan.ende, proTag + andereGesamtProTag, plan.ereignisse, plan.einnahmenKorrektur);
+    : simuliere(startSaldo, plan.start, plan.ende, proTag + andereGesamtProTag, plan.ereignisse, flauteRoh);
 
   const bestellungen: BestellPrognose[] = [];
   for (const b of roh.bestellungen) {
@@ -2168,5 +2227,7 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
     lager: plan.lager,
     ebruNachbestellRechnungen: plan.ebruNachbestellRechnungen,
     vorgemerkt: plan.vorgemerkt,
+    personal: personal.zeilen,
+    personalSumme: r2([...personal.proTag.values()].reduce((s, x) => s + x, 0)),
   };
 }

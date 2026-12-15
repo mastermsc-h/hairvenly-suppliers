@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowDownRight, Info, Landmark, PiggyBank, TrendingDown, TrendingUp, X, type LucideIcon } from "lucide-react";
 import { KATEGORIE_BY_KEY } from "@/lib/bank/kategorien";
 import { kontoZweck } from "@/lib/bank/konten";
-import { flauteAbschnitte, type LiqEinstellungen, type LiqRohdaten, type PrognoseErgebnis } from "@/lib/liquiditaet/rechnung";
+import { flauteAbschnitte, personalKorrektur, type LiqEinstellungen, type LiqRohdaten, type PrognoseErgebnis } from "@/lib/liquiditaet/rechnung";
 
 /** Die fünf Kennzahlen oben auf der Liquiditätsseite — jede mit (i): Klick öffnet die Herleitung. */
 
@@ -43,6 +43,9 @@ export default function Kennzahlen({
   const ende = p.tage.at(-1)?.datum ?? p.start;
   const flaute = flauteAbschnitte(e, p.start, ende);
   const jetzt = flaute.find((f) => f.von <= p.start && f.bis >= p.start) ?? null;
+  // Gehaltsänderungen: laufende Abgänge je Zeitraum (Stufen ab jedem Änderungstag)
+  const stufen = personalStufen(p);
+  const letzteStufe = stufen.filter((x) => x.ab > p.start).at(-1) ?? null;
   const jetztZeile = (betrag: number) =>
     jetzt && (
       <span className="mt-0.5 block font-medium text-amber-700">
@@ -96,6 +99,11 @@ export default function Kennzahlen({
         <>
           pro Monat (ohne Ware &amp; Steuern)
           {p.laufendEinmalig > 0 && <span className="block">ohne Einmaliges ({eur(p.laufendEinmalig)})</span>}
+          {letzteStufe && (
+            <span className="mt-0.5 block font-medium text-sky-700">
+              ab {deDate(letzteStufe.ab)}: {eur(-letzteStufe.laufendMonat)} (Gehälter)
+            </span>
+          )}
         </>
       ),
       titel: "Wie sich die laufenden Abgänge zusammensetzen",
@@ -114,7 +122,7 @@ export default function Kennzahlen({
         </>
       ),
       titel: "Was jeden Tag übrig bleibt — und wofür es gebraucht wird",
-      info: <FreiInfo p={p} zeitraeume={flaute} />,
+      info: <FreiInfo p={p} zeitraeume={flaute} roh={roh} e={e} />,
     },
     {
       key: "tief",
@@ -124,7 +132,7 @@ export default function Kennzahlen({
       ton: tiefTon,
       sub: deDate(p.tiefpunkt.datum),
       titel: `Wie der Tiefpunkt am ${deDate(p.tiefpunkt.datum)} zustande kommt`,
-      info: <TiefpunktInfo p={p} e={e} />,
+      info: <TiefpunktInfo p={p} e={e} roh={roh} />,
     },
   ];
   const aktiv = kacheln.find((k) => k.key === offen);
@@ -195,6 +203,21 @@ function InfoFenster({ titel, label, wert, ton, icon: Icon, onClose, children }:
       </div>
     </div>
   );
+}
+
+/** Laufende Abgänge pro Monat je Stufe: Ø + Gehaltsänderungen, die ab dem Tag gelten (ohne den Teil, der schon im Ø steckt). */
+function personalStufen(p: PrognoseErgebnis): Array<{ ab: string; laufendMonat: number; zeilen: NonNullable<PrognoseErgebnis["personal"]> }> {
+  const zeilen = p.personal ?? [];
+  const tage = [...new Set(zeilen.map((z) => (z.ab < p.start ? p.start : z.ab)))].sort();
+  return tage.map((ab) => {
+    const gilt = zeilen.filter((z) => (z.ab < p.start ? p.start : z.ab) <= ab);
+    return { ab, laufendMonat: p.laufendProTag * MONAT + gilt.reduce((s, z) => s + z.kostenMonat * (1 - z.imBasis), 0), zeilen: gilt };
+  });
+}
+
+/** Summe der Gehaltsänderungen vom Start bis einschließlich `bis`. */
+function personalBis(roh: LiqRohdaten, e: LiqEinstellungen, p: PrognoseErgebnis, bis: string): number {
+  return [...personalKorrektur(roh, e, p.start, bis).proTag.values()].reduce((s, x) => s + x, 0);
 }
 
 // ── Bausteine ──
@@ -349,6 +372,22 @@ function LaufendInfo({ roh, p, e }: { roh: LiqRohdaten; p: PrognoseErgebnis; e: 
         {p.laufendEinmalig > 0 && <Z l="Einmaliges herausgerechnet" sub={(e.einmaligeKosten ?? []).filter((k) => roh.basis.monate.includes(k.monat)).map((k) => `${k.notiz || "einmalig"} (${monatLabel(k.monat)}, ${eur(k.betrag)})`).join(" · ")} r={`− ${eur(einmaligMonat)}`} ton="plus" />}
         <Z stark l="Ø laufende Abgänge" sub={`= ${eur(-p.laufendProTag)} pro Tag`} r={eur(-p.laufendProTag * MONAT)} />
       </Abschnitt>
+      {(p.personal?.length ?? 0) > 0 && (
+        <Abschnitt titel="Gehaltsänderungen (Arbeitgeberkosten = Brutto × 1,21)">
+          {(p.personal ?? []).map((z, i) => (
+            <Z
+              key={i}
+              l={`${z.notiz || "Gehalt"} · ab ${deDate(z.ab)}`}
+              sub={`${z.bruttoMonat > 0 ? "+" : "−"}${eur(Math.abs(z.bruttoMonat))} brutto${z.imBasis > 0 ? ` · ${Math.round(z.imBasis * 100)} % stecken schon im Ø` : ""}`}
+              r={`${z.kostenMonat < 0 ? "+" : "−"} ${eur(Math.abs(z.kostenMonat * (1 - z.imBasis)))}`}
+              ton={z.kostenMonat < 0 ? "minus" : "plus"}
+            />
+          ))}
+          {personalStufen(p).map((st) => (
+            <Z key={st.ab} stark l={`Laufende Abgänge ab ${deDate(st.ab)}`} sub={`= ${eur(-st.laufendMonat / MONAT)} pro Tag`} r={eur(-st.laufendMonat)} />
+          ))}
+        </Abschnitt>
+      )}
       {weg.length > 0 && (
         <Abschnitt titel="Fällt weg (abgehakt)">
           {weg.map((g) => (
@@ -398,18 +437,25 @@ function abgaengeBis(p: PrognoseErgebnis, bis: string) {
 
 /** Pro Tag je Zeitraum: Normalwert und die Flaute-Abschnitte nach der Aktion, wie sie in der Kurve landen. */
 function ZeitraeumeProTag({ p, flaute }: { p: PrognoseErgebnis; flaute: Array<{ von: string; bis: string; faktor: number }> }) {
-  if (!flaute.length) return null;
+  const personal = p.personal ?? [];
+  if (!flaute.length && !personal.some((z) => z.ab > p.start)) return null;
   const ende = p.tage.at(-1)?.datum ?? p.start;
   const tagVor = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
   const tagNach = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
-  const zeilen: Array<{ von: string; bis: string; faktor: number }> = [];
-  let ab = p.start;
+  // Grenzen: Beginn/Ende jeder Flaute + jeder Gehalts-Stichtag im Zeitraum
+  const grenzen = new Set<string>([p.start]);
   for (const f of flaute) {
-    if (f.von > ab) zeilen.push({ von: ab, bis: tagVor(f.von), faktor: 1 });
-    zeilen.push(f);
-    ab = tagNach(f.bis);
+    grenzen.add(f.von);
+    if (f.bis < ende) grenzen.add(tagNach(f.bis));
   }
-  if (ab <= ende) zeilen.push({ von: ab, bis: ende, faktor: 1 });
+  for (const z of personal) if (z.ab > p.start && z.ab <= ende) grenzen.add(z.ab);
+  const starts = [...grenzen].filter((d) => d >= p.start && d <= ende).sort();
+  const zeilen = starts.map((von, i) => {
+    const bis = i + 1 < starts.length ? tagVor(starts[i + 1]) : ende;
+    const faktor = flaute.find((f) => f.von <= von && f.bis >= von)?.faktor ?? 1;
+    const gehalt = personal.filter((z) => z.ab <= von).reduce((s, z) => s + (z.kostenMonat * (1 - z.imBasis)) / MONAT, 0);
+    return { von, bis, faktor, gehalt };
+  });
   return (
     <Abschnitt titel="Pro Tag je Zeitraum (so landet es in der Kurve)">
       <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-3 gap-y-0.5 text-xs tabular-nums">
@@ -419,11 +465,12 @@ function ZeitraeumeProTag({ p, flaute }: { p: PrognoseErgebnis; flaute: Array<{ 
         <span className="text-right text-neutral-400">Frei</span>
         {zeilen.map((z) => {
           const ein = p.einnahmenProTag * z.faktor;
-          const frei = ein + p.laufendProTag;
+          const frei = ein + p.laufendProTag + z.gehalt;
           const flau = z.faktor < 1;
+          const notiz = [flau ? "Flaute" : "", Math.abs(z.gehalt) >= 1 ? `Gehälter ${z.gehalt < 0 ? "+" : "−"}${eur(Math.abs(z.gehalt))}/Tag` : ""].filter(Boolean).join(" · ");
           return (
             <div key={z.von} className={`contents ${flau ? "text-amber-800" : "text-neutral-700"}`}>
-              <span>{deDate(z.von)} – {deDate(z.bis)}{flau ? " · Flaute" : ""}</span>
+              <span>{deDate(z.von)} – {deDate(z.bis)}{notiz ? ` · ${notiz}` : ""}</span>
               <span className="text-right">{Math.round(z.faktor * 100)} %</span>
               <span className="text-right">{eur(ein)}</span>
               <span className={`text-right font-medium ${frei < 0 ? "text-red-700" : ""}`}>{eur(frei)}</span>
@@ -432,20 +479,21 @@ function ZeitraeumeProTag({ p, flaute }: { p: PrognoseErgebnis; flaute: Array<{ 
         })}
       </div>
       <Hinweis>
-        Nach Black Friday kaufen Kunden weniger (vorgezogen gekauft, Weihnachten, Januar). Die Prozente sind bei der Aktion eingestellt
-        (Vorjahr laut Konto) und gelten für die Einnahmen — laufende Abgänge bleiben gleich. Ändern unter „Aktionen“ → Flaute nach der Aktion.
+        Flaute: nach Black Friday kaufen Kunden weniger (vorgezogen gekauft, Weihnachten, Januar) — Prozente bei der Aktion eingestellt
+        (Vorjahr laut Konto). Gehälter: Änderungen aus „Gehaltsänderungen“ in den Annahmen (Arbeitgeberkosten), sonst bleiben die laufenden Abgänge gleich.
       </Hinweis>
     </Abschnitt>
   );
 }
 
-function FreiInfo({ p, zeitraeume }: { p: PrognoseErgebnis; zeitraeume: Array<{ von: string; bis: string; faktor: number }> }) {
+function FreiInfo({ p, zeitraeume, roh, e }: { p: PrognoseErgebnis; zeitraeume: Array<{ von: string; bis: string; faktor: number }>; roh: LiqRohdaten; e: LiqEinstellungen }) {
   const frei = p.einnahmenProTag + p.laufendProTag;
   const ende = p.tage.at(-1)?.datum ?? p.start;
   const n = p.tage.length;
   const { posten, aktion, flaute } = abgaengeBis(p, ende);
   const zahlungen = posten.reduce((s, [, b]) => s + b, 0);
   const laufend = flussBis(p, ende) ?? frei * n;
+  const personal = personalBis(roh, e, p, ende);
   return (
     <>
       <Abschnitt titel="Rechnung pro Tag">
@@ -461,7 +509,8 @@ function FreiInfo({ p, zeitraeume }: { p: PrognoseErgebnis; zeitraeume: Array<{ 
         {posten.map(([name, b]) => (
           <Z key={name} l={name} r={b < 0 ? `− ${eur(-b)}` : `+ ${eur(b)}`} ton={b < 0 ? "minus" : "plus"} />
         ))}
-        <Z stark l="Bleibt im Zeitraum" sub="ohne Startstand" r={eur(laufend + aktion + flaute + zahlungen)} />
+        {Math.abs(personal) >= 1 && <Z l="Gehaltsänderungen" sub="Erhöhungen / Kündigungen (laufende Abgänge)" r={`${personal >= 0 ? "+" : "−"} ${eur(Math.abs(personal))}`} ton={personal >= 0 ? "plus" : "minus"} />}
+        <Z stark l="Bleibt im Zeitraum" sub="ohne Startstand" r={eur(laufend + aktion + flaute + zahlungen + personal)} />
       </Abschnitt>
       <Hinweis>
         „Frei“ ist das, was nach Miete, Gehältern &amp; Co. übrig bleibt — daraus müssen Lieferanten, Einfuhrabgaben und Steuern bezahlt werden.
@@ -471,14 +520,15 @@ function FreiInfo({ p, zeitraeume }: { p: PrognoseErgebnis; zeitraeume: Array<{ 
   );
 }
 
-function TiefpunktInfo({ p, e }: { p: PrognoseErgebnis; e: LiqEinstellungen }) {
+function TiefpunktInfo({ p, e, roh }: { p: PrognoseErgebnis; e: LiqEinstellungen; roh: LiqRohdaten }) {
   const { posten, aktion, flaute } = abgaengeBis(p, p.tiefpunkt.datum);
   const zahlungen = posten.reduce((s, [, b]) => s + b, 0);
   const tageBis = p.tage.findIndex((t) => t.datum === p.tiefpunkt.datum) + 1;
   const frei = p.einnahmenProTag + p.laufendProTag;
   const laufend = flussBis(p, p.tiefpunkt.datum) ?? frei * tageBis;
   // Was nicht aufgeht (Rundung; Zahlungen am Tiefpunkt-Tag nach dem tiefsten Stand)
-  const rest = p.tiefpunkt.saldo - p.startSaldoGesamt - laufend - aktion - flaute - zahlungen;
+  const personal = personalBis(roh, e, p, p.tiefpunkt.datum);
+  const rest = p.tiefpunkt.saldo - p.startSaldoGesamt - laufend - aktion - flaute - zahlungen - personal;
   return (
     <>
       <Abschnitt titel={`Vom Startstand bis zum ${deDate(p.tiefpunkt.datum)}`}>
@@ -486,6 +536,7 @@ function TiefpunktInfo({ p, e }: { p: PrognoseErgebnis; e: LiqEinstellungen }) {
         <Z l="Frei (Einnahmen − laufende Abgänge)" sub={p.tagesFluss ? `${tageBis} Tage, tagesgenau (Ø ${eur(frei)} / Tag)` : `${tageBis} Tage × ${eur(frei)}`} r={`${laufend >= 0 ? "+" : "−"} ${eur(Math.abs(laufend))}`} ton={laufend >= 0 ? "plus" : "minus"} />
         {aktion > 0 && <Z l="Aktionen (Mehrumsatz)" r={`+ ${eur(aktion)}`} ton="plus" />}
         {flaute < -1 && <Z l="Flaute nach der Aktion" sub="weniger Umsatz als normal (Annahme bei der Aktion)" r={`− ${eur(-flaute)}`} ton="minus" />}
+        {Math.abs(personal) >= 1 && <Z l="Gehaltsänderungen" r={`${personal >= 0 ? "+" : "−"} ${eur(Math.abs(personal))}`} ton={personal >= 0 ? "plus" : "minus"} />}
         {posten.map(([name, b]) => (
           <Z key={name} l={name} r={b < 0 ? `− ${eur(-b)}` : `+ ${eur(b)}`} ton={b < 0 ? "minus" : "plus"} />
         ))}

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { KATEGORIE_BY_KEY } from "@/lib/bank/kategorien";
-import { LIQ_DEFAULTS, SZENARIO_STANDARD, VERSAND_FRUEHESTENS_TAGE, bestellTage, flauteAbschnitte, ZOLL_NACH_VERSAND_TAGE, prognose, zahlGruppe, zerlegeRateSchluessel, type Ereignis, type LiqAktion, type LiqEinstellungen, type LiqRohdaten, type LiqSzenario, type TagesFlussTag, type VerlaufTag, type ZahlGruppe } from "@/lib/liquiditaet/rechnung";
+import { AG_FAKTOR, LIQ_DEFAULTS, SZENARIO_STANDARD, VERSAND_FRUEHESTENS_TAGE, bestellTage, flauteAbschnitte, ZOLL_NACH_VERSAND_TAGE, prognose, zahlGruppe, zerlegeRateSchluessel, type Ereignis, type LiqAktion, type LiqEinstellungen, type LiqRohdaten, type LiqSzenario, type TagesFlussTag, type VerlaufTag, type ZahlGruppe } from "@/lib/liquiditaet/rechnung";
 import { SYMBOLE, TerminSymbol, symbolTyp, type SymbolTyp } from "./termin-symbol";
 import { AMPEL_STIL } from "../../orders/liquiditaet-badge";
 import EinfuhrRechnung from "./einfuhr-rechnung";
@@ -1302,6 +1302,7 @@ export default function Liquiditaet({
           )}
         </div>
         <EinmaligeKosten liste={e.einmaligeKosten ?? []} monate={roh.basis.monate} onChange={(l) => set("einmaligeKosten", l)} />
+        <PersonalAenderungen liste={e.personalAenderungen ?? []} p={p} onChange={(l) => set("personalAenderungen", l)} />
         <div className="mt-4 flex items-center gap-3">
           <button
             onClick={speichern}
@@ -1311,7 +1312,7 @@ export default function Liquiditaet({
             {saving ? <Loader2 size={14} className="animate-spin" /> : msg?.ok ? <Check size={14} /> : null}
             Speichern
           </button>
-          <button onClick={() => setE({ ...LIQ_DEFAULTS, aktion: e.aktion, weitereAktionen: e.weitereAktionen, steuerNachzahlungen: e.steuerNachzahlungen, einmaligeKosten: e.einmaligeKosten })} className="text-sm text-neutral-500 hover:text-neutral-900">Standardwerte</button>
+          <button onClick={() => setE({ ...LIQ_DEFAULTS, aktion: e.aktion, weitereAktionen: e.weitereAktionen, steuerNachzahlungen: e.steuerNachzahlungen, einmaligeKosten: e.einmaligeKosten, personalAenderungen: e.personalAenderungen })} className="text-sm text-neutral-500 hover:text-neutral-900">Standardwerte</button>
           {geaendert && !saving && <span className="text-xs text-amber-700">Vorschau zeigt ungespeicherte Annahmen</span>}
           {msg && <span className={`text-xs ${msg.ok ? "text-emerald-700" : "text-red-700"}`}>{msg.text}</span>}
         </div>
@@ -1645,6 +1646,44 @@ function EinmaligeKosten({ liste, monate, onChange }: { liste: LiqEinstellungen[
         className="mt-2 rounded-lg border border-neutral-300 px-3 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-50"
       >
         + einmalige Kosten
+      </button>
+    </div>
+  );
+}
+
+function PersonalAenderungen({ liste, p, onChange }: { liste: LiqEinstellungen["personalAenderungen"]; p: ReturnType<typeof prognose>; onChange: (l: LiqEinstellungen["personalAenderungen"]) => void }) {
+  const set = (i: number, patch: Partial<LiqEinstellungen["personalAenderungen"][number]>) => onChange(liste.map((k, j) => (j === i ? { ...k, ...patch } : k)));
+  const inp = "rounded-lg border border-neutral-300 px-2 py-1 text-sm";
+  return (
+    <div className="mt-4 border-t border-neutral-100 pt-3">
+      <div className="text-xs font-medium text-neutral-600">
+        Gehaltsänderungen (Brutto pro Monat: + Erhöhung / Neueinstellung, − Kündigung) — ändern die laufenden Abgänge ab dem Tag um Brutto × {AG_FAKTOR.toLocaleString("de-DE")} (Arbeitgeberkosten)
+      </div>
+      <div className="mt-2 space-y-1.5">
+        {liste.map((k, i) => {
+          const z = p.personal?.find((x) => x.ab === k.ab && x.bruttoMonat === k.bruttoMonat);
+          return (
+            <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-xs text-neutral-500">ab</span>
+              <input type="date" value={k.ab} onChange={(ev) => ev.target.value && set(i, { ab: ev.target.value })} className={inp} />
+              <input type="number" step={100} value={k.bruttoMonat} onChange={(ev) => set(i, { bruttoMonat: Number(ev.target.value) || 0 })} className={`${inp} w-28`} />
+              <span className="text-neutral-500">€ brutto/Monat</span>
+              <input value={k.notiz} placeholder="wer / was" onChange={(ev) => set(i, { notiz: ev.target.value })} className={`${inp} flex-1 min-w-32`} />
+              {z && (
+                <span className="text-xs text-neutral-500">
+                  = {z.kostenMonat <= 0 ? "+" : "−"}{eur(Math.abs(z.kostenMonat))} Kosten/Monat{z.imBasis > 0 ? ` (${Math.round(z.imBasis * 100)} % schon im Ø)` : ""}
+                </span>
+              )}
+              <button onClick={() => onChange(liste.filter((_, j) => j !== i))} className="text-xs text-neutral-500 underline decoration-dotted underline-offset-2 hover:text-red-700">entfernen</button>
+            </div>
+          );
+        })}
+      </div>
+      <button
+        onClick={() => onChange([...liste, { ab: new Date().toISOString().slice(0, 10), bruttoMonat: 0, notiz: "" }])}
+        className="mt-2 rounded-lg border border-neutral-300 px-3 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-50"
+      >
+        + Gehaltsänderung
       </button>
     </div>
   );
