@@ -7,6 +7,11 @@
 // zum November, "LOHNST NOV.26" am 15.12. ebenso, Krankenkasse "BEITRAG 1126" auch.
 // Netto wird per Name dem Mitarbeiter → Abteilung zugeordnet; Krankenkassen + Lohnsteuer
 // sind Sammelbeträge und werden nach Anteil an den Netto-Auszahlungen verteilt.
+//
+// Erstattungen der Bundesagentur für Arbeit (ein_erstattung_personal, z. B. Eingliederungs-
+// zuschuss) kommen später aufs Gehaltskonto zurück. Sie ändern die Gesamtkosten NICHT, sondern
+// stehen daneben ("kommt zurück") + "nach Erstattung". Zahlung bis zum 19. gilt für den
+// Vormonat (Gutschrift 01.12. = November), ab dem 20. für den laufenden Monat.
 
 import type { StaffMember } from "@/lib/types";
 import type { SteuerSplit } from "@/lib/bank/kategorien";
@@ -42,6 +47,11 @@ export interface MonatKosten {
   ohneZuordnung: Array<{ text: string; betrag: number }>;
   /** Netto je Person/Posten (für die Prognose). key = Mitarbeitername oder Text. */
   posten: Array<{ key: string; team: string; aktiv: boolean; betrag: number }>;
+  /** Gutschriften der Bundesagentur für diesen Lohnmonat (positiv). Nicht in `gesamt` enthalten. */
+  erstattung: number;
+  erstattungen: Array<{ datum: string; betrag: number }>;
+  /** gesamt − erstattung */
+  nachErstattung: number;
 }
 
 export interface Prognose extends MonatKosten {
@@ -71,6 +81,13 @@ function minusMonat(monat: string, n = 1): string {
   const [y, m] = monat.split("-").map(Number);
   const d = new Date(Date.UTC(y, m - 1 - n, 1));
   return ym(d.getUTCFullYear(), d.getUTCMonth() + 1);
+}
+
+/** Lohnmonat einer Erstattung (Bundesagentur): bis zum 19. der Vormonat, ab dem 20. der laufende. */
+export function erstattungsMonat(booking_date: string): string {
+  const b = booking_date.slice(0, 10);
+  const monat = b.slice(0, 7);
+  return Number(b.slice(8, 10)) >= 20 ? monat : minusMonat(monat);
 }
 
 /** Lohnmonat einer Gehaltsüberweisung. */
@@ -143,6 +160,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 export function berechnePersonalkosten(txs: PersonalTx[], members: StaffMember[]): MonatKosten[] {
   type Acc = {
     netto: number; sv: number; lst: number; lstGebucht: boolean;
+    erst: Array<{ datum: string; betrag: number }>;
     team: Map<string, { netto: number; personen: Set<string> }>;
     ohne: Map<string, number>;
     posten: Map<string, { team: string; aktiv: boolean; betrag: number }>;
@@ -150,7 +168,7 @@ export function berechnePersonalkosten(txs: PersonalTx[], members: StaffMember[]
   const monate = new Map<string, Acc>();
   const get = (k: string) => {
     let a = monate.get(k);
-    if (!a) { a = { netto: 0, sv: 0, lst: 0, lstGebucht: false, team: new Map(), ohne: new Map(), posten: new Map() }; monate.set(k, a); }
+    if (!a) { a = { netto: 0, sv: 0, lst: 0, lstGebucht: false, erst: [], team: new Map(), ohne: new Map(), posten: new Map() }; monate.set(k, a); }
     return a;
   };
 
@@ -172,6 +190,8 @@ export function berechnePersonalkosten(txs: PersonalTx[], members: StaffMember[]
       a.posten.set(pk, p);
     } else if (tx.kategorie === "aus_sozialversicherung") {
       get(svMonat(tx)).sv += betrag;
+    } else if (tx.kategorie === "ein_erstattung_personal") {
+      get(erstattungsMonat(tx.booking_date)).erst.push({ datum: tx.booking_date.slice(0, 10), betrag: Number(tx.amount) });
     } else if (tx.kategorie === "st_lohnsteuer") {
       const a = get(lstMonat(tx));
       a.lst += betrag;
@@ -182,6 +202,7 @@ export function berechnePersonalkosten(txs: PersonalTx[], members: StaffMember[]
   const out: MonatKosten[] = [];
   for (const [monat, a] of monate) {
     const abgaben = a.sv + a.lst;
+    const erst = a.erst.reduce((s, e) => s + e.betrag, 0);
     const abteilungen: AbteilungKosten[] = [...a.team.entries()].map(([team, t]) => {
       const anteil = a.netto > 0 ? t.netto / a.netto : 0;
       const ab = abgaben * anteil;
@@ -202,6 +223,9 @@ export function berechnePersonalkosten(txs: PersonalTx[], members: StaffMember[]
       abteilungen,
       ohneZuordnung: [...a.ohne.entries()].map(([text, betrag]) => ({ text, betrag: r2(betrag) })).sort((x, y) => y.betrag - x.betrag),
       posten: [...a.posten.entries()].map(([key, p]) => ({ key, ...p, betrag: r2(p.betrag) })),
+      erstattung: r2(erst),
+      erstattungen: a.erst.map((e) => ({ ...e, betrag: r2(e.betrag) })),
+      nachErstattung: r2(a.netto + abgaben - erst),
     });
   }
   return out.sort((x, y) => y.monat.localeCompare(x.monat));
@@ -243,6 +267,7 @@ export function prognose(monate: MonatKosten[], monat: string): Prognose | null 
   const sv = median(basisMonate.map((m) => m.sv));
   const lst = median(basisMonate.map((m) => m.lohnsteuer));
   const abgaben = sv + lst;
+  const erstattung = median(basisMonate.map((m) => m.erstattung));
 
   const team = new Map<string, { netto: number; personen: string[] }>();
   for (const p of posten) {
@@ -271,6 +296,9 @@ export function prognose(monate: MonatKosten[], monat: string): Prognose | null 
     abteilungen,
     ohneZuordnung: posten.filter((p) => p.team === "ohne").map((p) => ({ text: p.key, betrag: p.betrag })),
     posten,
+    erstattung: r2(erstattung),
+    erstattungen: gebucht?.erstattungen ?? [],
+    nachErstattung: r2(netto + abgaben - erstattung),
     basis: basisMonate.map((m) => m.monat),
     bereitsGebucht: gebucht ? gebucht.gesamt : 0,
   };

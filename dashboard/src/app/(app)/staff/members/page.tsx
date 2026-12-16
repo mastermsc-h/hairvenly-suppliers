@@ -54,7 +54,7 @@ export default async function StaffMembersPage() {
     const { data: page, error } = await svc
       .from("bank_transactions")
       .select("booking_date, amount, kategorie, counterparty_name, purpose, account_iban, steuer_split")
-      .in("kategorie", ["aus_personal", "aus_sozialversicherung", "st_lohnsteuer"])
+      .in("kategorie", ["aus_personal", "aus_sozialversicherung", "st_lohnsteuer", "ein_erstattung_personal"])
       .gte("booking_date", seit.toISOString().slice(0, 10))
       .order("booking_date")
       .range(from, from + 999);

@@ -8,17 +8,18 @@ import { prognose, type MonatKosten, type AbteilungKosten } from "@/lib/staff/pe
 
 const eur = (n: number) => n.toLocaleString("de-DE", { maximumFractionDigits: 0 }) + " €";
 const MONATSNAME = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+const datumKurz = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}.`;
 const monatLabel = (m: string) => `${MONATSNAME[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 
 type Ansicht = { kind: "monat"; monat: string } | { kind: "prognose" } | { kind: "schnitt" } | { kind: "jahr"; jahr: string };
 
 /** Mehrere Monate zusammenfassen (Summe oder Durchschnitt). */
-function zusammen(monate: MonatKosten[], teiler: number): Omit<MonatKosten, "monat" | "vollstaendig" | "posten"> {
+function zusammen(monate: MonatKosten[], teiler: number): Omit<MonatKosten, "monat" | "vollstaendig" | "posten" | "erstattungen"> {
   const t = new Map<string, AbteilungKosten>();
   const ohne = new Map<string, number>();
-  let netto = 0, sv = 0, lst = 0;
+  let netto = 0, sv = 0, lst = 0, erst = 0;
   for (const m of monate) {
-    netto += m.netto; sv += m.sv; lst += m.lohnsteuer;
+    netto += m.netto; sv += m.sv; lst += m.lohnsteuer; erst += m.erstattung;
     for (const a of m.abteilungen) {
       const x = t.get(a.team) ?? { team: a.team, netto: 0, abgaben: 0, gesamt: 0, personen: [] };
       x.netto += a.netto; x.abgaben += a.abgaben; x.gesamt += a.gesamt;
@@ -30,7 +31,7 @@ function zusammen(monate: MonatKosten[], teiler: number): Omit<MonatKosten, "mon
   const d = (n: number) => n / teiler;
   return {
     netto: d(netto), sv: d(sv), lohnsteuer: d(lst),
-    gesamt: d(netto + sv + lst), targobank: d(netto + sv), sparkasse: d(lst),
+    gesamt: d(netto + sv + lst), erstattung: d(erst), nachErstattung: d(netto + sv + lst - erst), targobank: d(netto + sv), sparkasse: d(lst),
     abteilungen: [...t.values()]
       .map((a) => ({ ...a, netto: d(a.netto), abgaben: d(a.abgaben), gesamt: d(a.gesamt) }))
       .sort((x, y) => (x.team === "ohne" ? 1 : 0) - (y.team === "ohne" ? 1 : 0) || y.gesamt - x.gesamt),
@@ -110,7 +111,7 @@ export default function PersonalkostenCard({ monate, heute }: { monate: MonatKos
       {daten && (
         <div className="p-4 md:p-5 space-y-4">
           {/* Gesamt */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className={`grid grid-cols-1 gap-3 ${daten.erstattung > 0 ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"}`}>
             <div className="rounded-xl bg-neutral-900 text-white p-4">
               <div className="text-[10px] uppercase tracking-wide text-neutral-400">Gesamtkosten Mitarbeiter · {daten.titel}</div>
               <div className="mt-1 text-2xl font-semibold tabular-nums">{eur(daten.gesamt)}</div>
@@ -126,6 +127,18 @@ export default function PersonalkostenCard({ monate, heute }: { monate: MonatKos
               <div className="mt-1 text-xl font-semibold tabular-nums">{eur(daten.sparkasse)}</div>
               <div className="text-[11px] text-neutral-500 mt-0.5">ans Finanzamt</div>
             </div>
+            {daten.erstattung > 0 && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+                <div className="text-[10px] uppercase tracking-wide text-emerald-700">Kommt zurück · Bundesagentur</div>
+                <div className="mt-1 text-xl font-semibold tabular-nums text-emerald-700">+{eur(daten.erstattung)}</div>
+                <div className="text-[11px] text-emerald-800/80 mt-0.5">
+                  Nach Erstattung {eur(daten.nachErstattung)}
+                  {"erstattungen" in daten && daten.erstattungen.length > 0
+                    ? ` · Gutschrift am ${daten.erstattungen.map((e) => datumKurz(e.datum)).join(", ")}`
+                    : ansicht.kind === "prognose" ? " · erwartet" : ""}
+                </div>
+              </div>
+            )}
           </div>
           {daten.hinweis && <p className={`text-xs rounded-lg px-3 py-2 ${ansicht.kind === "prognose" ? "text-sky-800 bg-sky-50" : "text-amber-700 bg-amber-50"}`}>{daten.hinweis}</p>}
 
@@ -164,6 +177,12 @@ export default function PersonalkostenCard({ monate, heute }: { monate: MonatKos
                 <b>Gesamt</b> = alles, was für die Löhne vom Konto geht: Netto-Gehälter + Krankenkassen
                 (Arbeitnehmer- und Arbeitgeberanteil Sozialversicherung, Umlagen, abzüglich AAG-Erstattungen) +
                 Lohnsteuer. Das entspricht Brutto + Arbeitgeberanteil.
+              </p>
+              <p>
+                <b>Kommt zurück:</b> Zuschüsse der Bundesagentur für Arbeit zu Gehältern (Kategorie „Erstattung
+                Personal“) sind in der Gesamtsumme <i>nicht</i> abgezogen – sie stehen daneben, weil sie erst
+                später aufs Gehaltskonto kommen. Eine Gutschrift bis zum 19. gehört zum Vormonat
+                (01.12. = November).
               </p>
               <p>
                 Gezählt wird nach <b>Lohnmonat</b>, nicht nach Buchungstag: „NOVEMBER GEHALT“ am 01.12.,

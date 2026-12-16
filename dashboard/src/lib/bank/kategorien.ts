@@ -28,6 +28,9 @@ export const KATEGORIEN: KategorieDef[] = [
   { key: "ein_vorkasse", label: "Kundenüberweisungen (Vorkasse/Rechnung)", gruppe: "einnahmen" },
   { key: "ein_bargeld", label: "Bareinzahlungen", gruppe: "einnahmen" },
   { key: "ein_sonstige", label: "Sonstige Einnahmen", gruppe: "einnahmen" },
+  // Zuschüsse der Bundesagentur für Arbeit zu Gehältern (Eingliederungszuschuss) — in den
+  // Personalkosten als "kommt zurück" neben den Gesamtkosten (lib/staff/personalkosten.ts)
+  { key: "ein_erstattung_personal", label: "Erstattung Personal (Bundesagentur)", gruppe: "einnahmen" },
   // Steuern (Zahlungen und Erstattungen, vorzeichenrichtig)
   { key: "st_ust", label: "Umsatzsteuer", gruppe: "steuern" },
   { key: "st_eust", label: "Einfuhrumsatzsteuer / Zoll", gruppe: "steuern" },
