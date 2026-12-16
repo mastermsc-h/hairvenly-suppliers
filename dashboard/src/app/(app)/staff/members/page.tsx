@@ -73,7 +73,7 @@ export default async function StaffMembersPage() {
         </p>
       </div>
       <div className="mb-6">
-        <PersonalkostenCard monate={personalkosten} />
+        <PersonalkostenCard monate={personalkosten} heute={today} />
       </div>
       <MembersClient
         members={(data ?? []) as StaffMember[]}

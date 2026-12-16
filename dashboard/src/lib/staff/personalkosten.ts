@@ -40,6 +40,15 @@ export interface MonatKosten {
   vollstaendig: boolean; // Lohnsteuer für den Monat schon abgebucht
   abteilungen: AbteilungKosten[];
   ohneZuordnung: Array<{ text: string; betrag: number }>;
+  /** Netto je Person/Posten (für die Prognose). key = Mitarbeitername oder Text. */
+  posten: Array<{ key: string; team: string; aktiv: boolean; betrag: number }>;
+}
+
+export interface Prognose extends MonatKosten {
+  /** Basis-Monate (vollständig), aus denen der Median gebildet wurde. */
+  basis: string[];
+  /** Im Prognosemonat schon abgebucht (Netto + SV + LSt, nach Lohnmonat). */
+  bereitsGebucht: number;
 }
 
 const MONATSWORT: Record<string, number> = {
@@ -121,7 +130,12 @@ function kurzText(tx: PersonalTx): string {
   if (tx.counterparty_name) return tx.counterparty_name;
   const p = (tx.purpose ?? "").replace(/\s+/g, " ");
   const m = p.match(/TBOL\s+(.+?)\s+(?:IBAN|BIC)\b/i);
-  return (m ? m[1] : p).slice(0, 60);
+  // Monatswörter/"GEHALT" raus, damit derselbe Empfänger über Monate denselben Schlüssel hat
+  const t = (m ? m[1] : p)
+    .split(" ")
+    .filter((w) => !MONATSWORT[norm(w)] && !/^(GEHALT|FUER|FÜR|LOHN)$/i.test(w))
+    .join(" ");
+  return (t || p).slice(0, 60);
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -131,11 +145,12 @@ export function berechnePersonalkosten(txs: PersonalTx[], members: StaffMember[]
     netto: number; sv: number; lst: number; lstGebucht: boolean;
     team: Map<string, { netto: number; personen: Set<string> }>;
     ohne: Map<string, number>;
+    posten: Map<string, { team: string; aktiv: boolean; betrag: number }>;
   };
   const monate = new Map<string, Acc>();
   const get = (k: string) => {
     let a = monate.get(k);
-    if (!a) { a = { netto: 0, sv: 0, lst: 0, lstGebucht: false, team: new Map(), ohne: new Map() }; monate.set(k, a); }
+    if (!a) { a = { netto: 0, sv: 0, lst: 0, lstGebucht: false, team: new Map(), ohne: new Map(), posten: new Map() }; monate.set(k, a); }
     return a;
   };
 
@@ -151,6 +166,10 @@ export function berechnePersonalkosten(txs: PersonalTx[], members: StaffMember[]
       if (m) t.personen.add(m.name);
       a.team.set(key, t);
       if (!m) { const k = kurzText(tx); a.ohne.set(k, (a.ohne.get(k) ?? 0) + betrag); }
+      const pk = m ? m.name : kurzText(tx);
+      const p = a.posten.get(pk) ?? { team: key, aktiv: m ? m.active : true, betrag: 0 };
+      p.betrag += betrag;
+      a.posten.set(pk, p);
     } else if (tx.kategorie === "aus_sozialversicherung") {
       get(svMonat(tx)).sv += betrag;
     } else if (tx.kategorie === "st_lohnsteuer") {
@@ -182,7 +201,77 @@ export function berechnePersonalkosten(txs: PersonalTx[], members: StaffMember[]
       vollstaendig: a.lstGebucht,
       abteilungen,
       ohneZuordnung: [...a.ohne.entries()].map(([text, betrag]) => ({ text, betrag: r2(betrag) })).sort((x, y) => y.betrag - x.betrag),
+      posten: [...a.posten.entries()].map(([key, p]) => ({ key, ...p, betrag: r2(p.betrag) })),
     });
   }
   return out.sort((x, y) => y.monat.localeCompare(x.monat));
+}
+
+function median(xs: number[]): number {
+  if (xs.length === 0) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const h = Math.floor(s.length / 2);
+  return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2;
+}
+
+/**
+ * Voraussichtliche Kosten für `monat` OHNE Einmalzahlungen (Bonus, Nachzahlungen):
+ * je Person der Median ihrer Netto-Zahlungen der letzten 3 vollständigen Monate,
+ * Krankenkassen und Lohnsteuer ebenfalls als Median. Ein Bonus in einem der drei
+ * Monate fällt dadurch heraus (Median statt Durchschnitt).
+ * Berücksichtigt werden aktive Mitarbeiter, die im letzten vollständigen Monat bezahlt wurden.
+ */
+export function prognose(monate: MonatKosten[], monat: string): Prognose | null {
+  const basisMonate = monate.filter((m) => m.vollstaendig && m.monat < monat).slice(0, 3);
+  if (basisMonate.length === 0) return null;
+  const letzter = basisMonate[0];
+
+  const nettoJePosten = new Map<string, { team: string; aktiv: boolean; werte: number[] }>();
+  for (const m of basisMonate) {
+    for (const p of m.posten) {
+      const x = nettoJePosten.get(p.key) ?? { team: p.team, aktiv: p.aktiv, werte: [] };
+      x.werte.push(p.betrag);
+      nettoJePosten.set(p.key, x);
+    }
+  }
+  const imLetzten = new Set(letzter.posten.map((p) => p.key));
+  const posten = [...nettoJePosten.entries()]
+    .filter(([key, x]) => imLetzten.has(key) && x.aktiv)
+    .map(([key, x]) => ({ key, team: x.team, aktiv: true, betrag: r2(median(x.werte)) }));
+
+  const netto = posten.reduce((s, p) => s + p.betrag, 0);
+  const sv = median(basisMonate.map((m) => m.sv));
+  const lst = median(basisMonate.map((m) => m.lohnsteuer));
+  const abgaben = sv + lst;
+
+  const team = new Map<string, { netto: number; personen: string[] }>();
+  for (const p of posten) {
+    const t = team.get(p.team) ?? { netto: 0, personen: [] };
+    t.netto += p.betrag;
+    if (p.team !== "ohne") t.personen.push(p.key);
+    team.set(p.team, t);
+  }
+  const abteilungen: AbteilungKosten[] = [...team.entries()]
+    .map(([t, x]) => {
+      const ab = netto > 0 ? abgaben * (x.netto / netto) : 0;
+      return { team: t, netto: r2(x.netto), abgaben: r2(ab), gesamt: r2(x.netto + ab), personen: x.personen.sort() };
+    })
+    .sort((x, y) => (x.team === "ohne" ? 1 : 0) - (y.team === "ohne" ? 1 : 0) || y.gesamt - x.gesamt);
+
+  const gebucht = monate.find((m) => m.monat === monat);
+  return {
+    monat,
+    netto: r2(netto),
+    sv: r2(sv),
+    lohnsteuer: r2(lst),
+    gesamt: r2(netto + abgaben),
+    targobank: r2(netto + sv),
+    sparkasse: r2(lst),
+    vollstaendig: false,
+    abteilungen,
+    ohneZuordnung: posten.filter((p) => p.team === "ohne").map((p) => ({ text: p.key, betrag: p.betrag })),
+    posten,
+    basis: basisMonate.map((m) => m.monat),
+    bereitsGebucht: gebucht ? gebucht.gesamt : 0,
+  };
 }

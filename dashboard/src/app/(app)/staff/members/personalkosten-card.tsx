@@ -4,16 +4,16 @@ import { useMemo, useState } from "react";
 import { Wallet } from "lucide-react";
 import { Card, CardHead } from "../staff-ui";
 import { teamMeta } from "@/lib/staff/teams";
-import type { MonatKosten, AbteilungKosten } from "@/lib/staff/personalkosten";
+import { prognose, type MonatKosten, type AbteilungKosten } from "@/lib/staff/personalkosten";
 
 const eur = (n: number) => n.toLocaleString("de-DE", { maximumFractionDigits: 0 }) + " €";
 const MONATSNAME = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 const monatLabel = (m: string) => `${MONATSNAME[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 
-type Ansicht = { kind: "monat"; monat: string } | { kind: "schnitt" } | { kind: "jahr"; jahr: string };
+type Ansicht = { kind: "monat"; monat: string } | { kind: "prognose" } | { kind: "schnitt" } | { kind: "jahr"; jahr: string };
 
 /** Mehrere Monate zusammenfassen (Summe oder Durchschnitt). */
-function zusammen(monate: MonatKosten[], teiler: number): Omit<MonatKosten, "monat" | "vollstaendig"> {
+function zusammen(monate: MonatKosten[], teiler: number): Omit<MonatKosten, "monat" | "vollstaendig" | "posten"> {
   const t = new Map<string, AbteilungKosten>();
   const ohne = new Map<string, number>();
   let netto = 0, sv = 0, lst = 0;
@@ -38,17 +38,31 @@ function zusammen(monate: MonatKosten[], teiler: number): Omit<MonatKosten, "mon
   };
 }
 
-export default function PersonalkostenCard({ monate }: { monate: MonatKosten[] }) {
-  // Nur Monate mit Gehaltszahlungen anbieten (neueste zuerst)
-  const liste = monate.filter((m) => m.netto > 0);
+export default function PersonalkostenCard({ monate, heute }: { monate: MonatKosten[]; heute: string }) {
+  const aktMonat = heute.slice(0, 7);
+  // Laufender Monat ist nie vollständig → dafür gibt es die Prognose
+  const liste = monate.filter((m) => m.netto > 0 && m.monat < aktMonat);
   const komplett = liste.filter((m) => m.vollstaendig);
-  const start: Ansicht = komplett[0] ? { kind: "monat", monat: komplett[0].monat } : liste[0] ? { kind: "monat", monat: liste[0].monat } : { kind: "schnitt" };
+  const prog = useMemo(() => prognose(monate, aktMonat), [monate, aktMonat]);
+  const start: Ansicht = prog ? { kind: "prognose" } : liste[0] ? { kind: "monat", monat: liste[0].monat } : { kind: "schnitt" };
   const [ansicht, setAnsicht] = useState<Ansicht>(start);
   const [details, setDetails] = useState(false);
 
   const jahre = [...new Set(komplett.map((m) => m.monat.slice(0, 4)))];
 
   const daten = useMemo(() => {
+    if (ansicht.kind === "prognose") {
+      if (!prog) return null;
+      const basis = prog.basis.map(monatLabel).reverse().join(", ");
+      return {
+        ...prog,
+        titel: `${monatLabel(prog.monat)} · Prognose`,
+        hinweis:
+          `Voraussichtlich, ohne Einmalzahlungen (Bonus/Nachzahlungen): je Person der Median der Netto-Gehälter aus ${basis}, ` +
+          `Krankenkassen und Lohnsteuer ebenso. Lohnsteuer für ${monatLabel(prog.monat)} geht erst am 10. des Folgemonats ab.` +
+          (prog.bereitsGebucht > 0 ? ` Davon schon abgebucht: ${eur(prog.bereitsGebucht)}.` : ""),
+      };
+    }
     if (ansicht.kind === "monat") {
       const m = liste.find((x) => x.monat === ansicht.monat);
       return m ? { ...m, titel: monatLabel(m.monat), hinweis: m.vollstaendig ? null : "Monat noch nicht vollständig – Lohnsteuer wird erst am 10. des Folgemonats abgebucht." } : null;
@@ -60,10 +74,11 @@ export default function PersonalkostenCard({ monate }: { monate: MonatKosten[] }
     }
     const im = komplett.filter((m) => m.monat.startsWith(ansicht.jahr));
     return { ...zusammen(im, 1), titel: `Jahr ${ansicht.jahr} (${im.length} Monate)`, hinweis: null };
-  }, [ansicht, liste, komplett]);
+  }, [ansicht, liste, komplett, prog]);
 
   if (liste.length === 0) return null;
-  const sel = ansicht.kind === "monat" ? `m:${ansicht.monat}` : ansicht.kind === "schnitt" ? "schnitt" : `j:${ansicht.jahr}`;
+  const chip = (aktiv: boolean, extra = "") =>
+    `rounded-full px-3 py-1 text-xs border transition-colors ${aktiv ? "bg-neutral-900 text-white border-neutral-900" : "bg-white text-neutral-600 border-neutral-200 hover:border-neutral-400"} ${extra}`;
 
   return (
     <Card>
@@ -72,25 +87,26 @@ export default function PersonalkostenCard({ monate }: { monate: MonatKosten[] }
         title="Personalkosten"
         sub="Echte Abbuchungen: Targobank (Netto + Krankenkassen) · Sparkasse (Lohnsteuer)"
         tint="emerald"
-        right={
-          <select
-            value={sel}
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v === "schnitt") setAnsicht({ kind: "schnitt" });
-              else if (v.startsWith("j:")) setAnsicht({ kind: "jahr", jahr: v.slice(2) });
-              else setAnsicht({ kind: "monat", monat: v.slice(2) });
-            }}
-            className="rounded-lg border border-neutral-300 bg-white px-2 py-1 text-xs"
-          >
-            {komplett.length > 0 && <option value="schnitt">Ø letzte 3 Monate</option>}
-            {jahre.map((j) => <option key={j} value={`j:${j}`}>Jahr {j}</option>)}
-            {liste.slice(0, 15).map((m) => (
-              <option key={m.monat} value={`m:${m.monat}`}>{monatLabel(m.monat)}{m.vollstaendig ? "" : " (unvollständig)"}</option>
-            ))}
-          </select>
-        }
       />
+
+      <div className="px-4 md:px-5 pt-4 flex flex-wrap gap-1.5">
+        {prog && (
+          <button type="button" onClick={() => setAnsicht({ kind: "prognose" })} className={chip(ansicht.kind === "prognose", ansicht.kind === "prognose" ? "" : "border-dashed")}>
+            {monatLabel(prog.monat)} · Prognose
+          </button>
+        )}
+        {liste.slice(0, 6).map((m) => (
+          <button key={m.monat} type="button" onClick={() => setAnsicht({ kind: "monat", monat: m.monat })} className={chip(ansicht.kind === "monat" && ansicht.monat === m.monat)}>
+            {monatLabel(m.monat)}{m.vollstaendig ? "" : " (unvollst.)"}
+          </button>
+        ))}
+        {komplett.length > 0 && (
+          <button type="button" onClick={() => setAnsicht({ kind: "schnitt" })} className={chip(ansicht.kind === "schnitt")}>Ø 3 Monate</button>
+        )}
+        {jahre.map((j) => (
+          <button key={j} type="button" onClick={() => setAnsicht({ kind: "jahr", jahr: j })} className={chip(ansicht.kind === "jahr" && ansicht.jahr === j)}>Jahr {j}</button>
+        ))}
+      </div>
       {daten && (
         <div className="p-4 md:p-5 space-y-4">
           {/* Gesamt */}
@@ -111,7 +127,7 @@ export default function PersonalkostenCard({ monate }: { monate: MonatKosten[] }
               <div className="text-[11px] text-neutral-500 mt-0.5">ans Finanzamt</div>
             </div>
           </div>
-          {daten.hinweis && <p className="text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2">{daten.hinweis}</p>}
+          {daten.hinweis && <p className={`text-xs rounded-lg px-3 py-2 ${ansicht.kind === "prognose" ? "text-sky-800 bg-sky-50" : "text-amber-700 bg-amber-50"}`}>{daten.hinweis}</p>}
 
           {/* Abteilungen */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
