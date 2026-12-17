@@ -1624,8 +1624,19 @@ function steuerAufteilung(
   const fehlend = 12 - recorded.length;
   const nochNichtErfasst = fehlend > 0 ? ` — ${fehlend === 1 ? "1 Monat fehlt" : `${fehlend} Monate fehlen`} noch` : "";
 
-  // Umsatzsteuer: berechnete Zahllast der erfassten Monate gegen Voranmeldungen + Nachmeldungen
-  const ustBerechnet = recorded.reduce((s, r) => s + r.calc!.ustZahllast, 0);
+  // Umsatzsteuer: Zahllast der erfassten Monate + Nachmeldungen gegen das, was schon bezahlt/erstattet ist.
+  // Die Monats-Zahllast kommt aus dem einheitlichen USt-Stand: abgerechnete Monate = gemeldeter Betrag.
+  // Was in diesen Meldungen fehlte (Salon, nicht abgezogene EUSt), steht nur in den Nachmeldungen —
+  // deshalb gehören sie zur Zahllast. Ohne sie hob die Restzeile die Nachmeldungen wieder auf.
+  const nachmeldungBetrag = (p: SteuerPosten) =>
+    (p.richtung === "erstattung" ? -1 : 1) * ((Number(p.soll_betrag) || 0) > 0 ? Number(p.soll_betrag) : Number(p.ist_betrag) || 0);
+  const ustBerechnet =
+    recorded.reduce((s, r) => {
+      // Abgerechneter Monat: exakt der gezahlte/erstattete Betrag (der USt-Stand ist auf ganze Euro gerundet).
+      const va = posten.find((x) => x.art === "ust_va" && x.zeitraum === `${jahr}-${String(r.monat).padStart(2, "0")}`);
+      return s + (va && istBezahlt(va) ? signed(va) : r.calc!.ustZahllast);
+    }, 0) +
+    posten.filter((x) => x.art === "ust_nachzahlung").reduce((s, p) => s + nachmeldungBetrag(p), 0);
   const ustBezahlt = bezahltVon(["ust_va", "ust_nachzahlung"]);
   const ustZeilen: AufteilungZeile[] = [];
   for (const r of recorded) {
@@ -1647,11 +1658,12 @@ function steuerAufteilung(
     });
   }
   const ustRest = ustBerechnet - ustBezahlt - ustZeilen.reduce((s, z) => s + z.betrag, 0);
+  // Rest = nur noch Soll ≠ Zahlung bei einer bereits bezahlten Nachmeldung.
   if (Math.abs(ustRest) >= 1) {
     ustZeilen.push({
-      label: ustRest > 0 ? "Rechnung höher als die abgerechneten Voranmeldungen" : "Finanzamt hat mehr bekommen als gerechnet",
+      label: ustRest > 0 ? "Nachmeldung: weniger bezahlt als angesetzt" : "Nachmeldung: mehr bezahlt als angesetzt",
       betrag: ustRest,
-      hinweis: "Differenz in den schon abgerechneten Monaten (Rechnung ↔ Voranmeldung, z. B. EUSt-Zuordnung, Auslandsumsätze)",
+      hinweis: "Unterschied zwischen angesetztem Betrag und tatsächlicher Zahlung bei bereits bezahlten Nachmeldungen",
     });
   }
 
