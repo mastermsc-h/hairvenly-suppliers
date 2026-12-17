@@ -747,6 +747,7 @@ export default function Liquiditaet({
                             </span>{" "}
                             {x.label}
                             {x.verschoben && <span className="ml-1 font-medium text-amber-700">verschoben</span>}
+                            <EtaPruefen ev={x} />
                           </span>
                         </div>
                       ))}
@@ -907,7 +908,12 @@ export default function Liquiditaet({
                     <Link href={`/orders/${b.orderId}`} className="font-medium text-neutral-900 hover:underline">{b.label}</Link>
                   </td>
                   <td className="py-2 pr-2 text-xs text-neutral-600">{STATUS[b.status] ?? b.status}</td>
-                  <td className="py-2 pr-2 tabular-nums text-neutral-600">{b.eta ? deDate(b.eta) : "—"}</td>
+                  <td className="py-2 pr-2 tabular-nums text-neutral-600">
+                    {b.eta ? deDate(b.eta) : "—"}
+                    {p.ereignisse.some((x) => x.orderId === b.orderId && x.etaPruefen !== undefined) && (
+                      <div className="text-[11px] font-medium text-amber-700">⚠ prüfen</div>
+                    )}
+                  </td>
                   <td className="py-2 pr-2 tabular-nums">
                     {b.bezahlt ? (
                       <span className="text-emerald-700">bezahlt</span>
@@ -1028,6 +1034,7 @@ export default function Liquiditaet({
                     {t.label}
                     {t.sofort && <span className="ml-1 text-xs text-red-600">überfällig</span>}
                     {"verschoben" in t && t.verschoben && <span className="ml-1 text-xs font-medium text-amber-700">verschoben</span>}
+                    {"etaPruefen" in t && <EtaPruefen ev={t} link />}
                     {t.art === "steuer" && (
                       <Link href="/finances/prepayments" className="ml-2 text-xs text-neutral-500 underline decoration-dotted underline-offset-2 hover:text-neutral-900">
                         in Vorauszahlungen ändern
@@ -1651,6 +1658,24 @@ function EinmaligeKosten({ liste, monate, onChange }: { liste: LiqEinstellungen[
   );
 }
 
+/** Amanda noch in Produktion, Ankunftsdatum vorbei/fehlt: Zahlung frühestens in 7 Tagen angenommen — Datum prüfen. */
+function EtaPruefen({ ev, link }: { ev: { etaPruefen?: string; orderId?: string }; link?: boolean }) {
+  if (ev.etaPruefen === undefined) return null;
+  const text = !ev.etaPruefen
+    ? "noch in Produktion, kein Ankunftsdatum — Zahlung frühestens in 7 Tagen angenommen, bitte Datum eintragen"
+    : `Ankunft ${deDate(ev.etaPruefen)} erreicht, aber noch in Produktion — Zahlung frühestens in 7 Tagen angenommen, bitte Ankunftsdatum prüfen`;
+  return (
+    <span className="ml-1 block text-[11px] font-medium text-amber-700">
+      ⚠ {text}
+      {link && ev.orderId && (
+        <Link href={`/orders/${ev.orderId}`} className="ml-1 underline decoration-dotted underline-offset-2 hover:text-amber-900">
+          zur Bestellung
+        </Link>
+      )}
+    </span>
+  );
+}
+
 function PersonalAenderungen({ liste, p, onChange }: { liste: LiqEinstellungen["personalAenderungen"]; p: ReturnType<typeof prognose>; onChange: (l: LiqEinstellungen["personalAenderungen"]) => void }) {
   const set = (i: number, patch: Partial<LiqEinstellungen["personalAenderungen"][number]>) => onChange(liste.map((k, j) => (j === i ? { ...k, ...patch } : k)));
   const inp = "rounded-lg border border-neutral-300 px-2 py-1 text-sm";
@@ -2133,6 +2158,7 @@ function ZahlungsListe({ zeilen, zeigen, von, bis, onWaehlen }: { zeilen: ZahlZe
                         <button onClick={() => onWaehlen(z.ev!)} className="text-left hover:underline">
                           {z.label}
                           {z.ev.verschoben && <span className="ml-1 text-xs font-medium text-amber-700">verschoben</span>}
+                          <EtaPruefen ev={z.ev} />
                         </button>
                       ) : (
                         z.label
@@ -2270,6 +2296,7 @@ function TagPopup({
               </span>{" "}
               {x2.label}
               {x2.verschoben && <span className="ml-1 font-medium text-amber-700">verschoben</span>}
+              <EtaPruefen ev={x2} />
             </span>
             <span className="inline-flex shrink-0 items-center whitespace-nowrap font-medium text-neutral-900">
               {ZIEL_TEXT[x2.art] ?? "Zum Eintrag"}

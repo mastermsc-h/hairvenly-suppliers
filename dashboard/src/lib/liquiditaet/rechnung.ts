@@ -831,6 +831,9 @@ export interface Ereignis {
   sofort?: boolean; // eigentlich schon fällig
   /** Termin wurde von Hand verschoben. */
   verschoben?: boolean;
+  /** Amanda noch nicht versandbereit, Ankunftsdatum vorbei/zu knapp/fehlt → Zahlung frühestens in 7 Tagen angenommen;
+   *  Wert = eingetragenes Ankunftsdatum ("" = keins). Oberfläche: „Ankunft prüfen“. */
+  etaPruefen?: string;
   /** Echter Betrag aus einer Vormerkung der Bank (noch nicht gebucht). */
   vorgemerkt?: boolean;
   /** Ratenzahlung: an welchen Lieferanten. */
@@ -1317,7 +1320,10 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
     const frueh = VERSENDET.includes(b.status) ? "" : plusTage(start, VERSAND_FRUEHESTENS_TAGE);
     const max = (a: string, c: string) => (a > c ? a : c);
     // Schon angekommen: Ankunft liegt hinter uns, egal was im ETA-Feld steht
-    if (termin === "ankunft") return WARE_DA.includes(b.status) ? start : amStart(max(b.eta ?? start, frueh));
+    // Noch in Produktion: Zahlung/Versand frühestens in 7 Tagen → Ankunft erst danach + Transit (Ware nie vor der Zahlung).
+    // Versandbereit: Versand steht kurz bevor → Ankunft frühestens in 7 Tagen (wie bisher).
+    const fruehAnkunft = frueh && !SOFORT_STATUS.includes(b.status) ? plusTage(frueh, e.zahlungVorAnkunftTage) : frueh;
+    if (termin === "ankunft") return WARE_DA.includes(b.status) ? start : amStart(max(b.eta ?? start, fruehAnkunft));
     const versand = max(b.eta ? plusTage(b.eta, -e.zahlungVorAnkunftTage) : start, frueh);
     return amStart(plusTage(versand, ZOLL_NACH_VERSAND_TAGE));
   };
@@ -1395,12 +1401,24 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
   // 1) Amanda-Bestellungen: Zahlung bei "versandbereit" (≈ Ankunft − X Tage), Einfuhrabgaben bei Ankunft
   for (const b of roh.bestellungen) {
     const bezahlt = b.restUsd <= 0.01;
-    const sofortRegel = !bezahlt && (SOFORT_STATUS.includes(b.status) || (!!b.eta && plusTage(b.eta, -e.zahlungVorAnkunftTage) < start));
-    const regelDatum = SOFORT_STATUS.includes(b.status) || !b.eta ? start : amStart(plusTage(b.eta, -e.zahlungVorAnkunftTage));
+    // Bezahlt wird erst, wenn die Ware versandbereit ist (User 17.12.2026). Noch in Produktion mit verstrichenem
+    // oder fehlendem Ankunftsdatum → Versand frühestens in VERSAND_FRUEHESTENS_TAGE, nicht „heute“.
+    const versandbereit = SOFORT_STATUS.includes(b.status);
+    const fruehesteZahlung = plusTage(start, VERSAND_FRUEHESTENS_TAGE);
+    const etaZahlung = b.eta ? plusTage(b.eta.slice(0, 10), -e.zahlungVorAnkunftTage) : null;
+    const sofortRegel = !bezahlt && versandbereit;
+    const regelDatum = versandbereit ? start : etaZahlung && etaZahlung > fruehesteZahlung ? etaZahlung : fruehesteZahlung;
+    // Hinweis nur, wenn das Ankunftsdatum erreicht/vorbei ist (oder fehlt) und die Bestellung noch in Produktion hängt (User 17.12.2026)
+    const etaTag = b.eta ? b.eta.slice(0, 10) : null;
+    const etaPruefen = !bezahlt && !versandbereit && (!etaTag || etaTag <= start) ? (etaTag ?? "") : undefined;
+    if (etaPruefen !== undefined) {
+      hinweise.push(
+        `${b.label}: ${etaTag ? `Ankunft ${deKurz(etaTag)} ist erreicht` : "kein Ankunftsdatum"}, Bestellung aber noch nicht versandbereit — Zahlung frühestens in ${VERSAND_FRUEHESTENS_TAGE} Tagen angenommen (${deKurz(fruehesteZahlung)}). Bitte Ankunftsdatum an der Bestellung prüfen.`,
+      );
+    }
     const v = bezahlt ? undefined : roh.verschiebungen?.bestellungen[b.id];
     const t = terminMit(regelDatum, v, start);
     const eur = r2(b.restUsd / fx);
-    if (!b.eta && !bezahlt) hinweise.push(`${b.label}: kein Ankunftsdatum — Zahlung sofort angenommen.`);
     // Anzahlung + Rest: jede Zahlung seit dem Planen zählt als Anzahlung, danach ist nur noch der Rest offen
     let teilung: Teilung | null = null;
     if (v?.anzahlungUsd && v.anzahlungUsd > 0 && v.restDatum) {
@@ -1437,7 +1455,7 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
       : t.verschoben ? false : !!t.abgelaufenAm || sofortRegel;
     const zahlDatum = teilung?.anzahlungBezahlt ? teilung.restDatum : t.datum;
     if (!bezahlt && !teilung) {
-      ereignisse.push({ datum: zahlDatum, betrag: -eur, art: "lieferant", label: b.label, orderId: b.id, sofort, verschoben: t.verschoben });
+      ereignisse.push({ datum: zahlDatum, betrag: -eur, art: "lieferant", label: b.label, orderId: b.id, sofort, verschoben: t.verschoben, ...(etaPruefen !== undefined && !t.verschoben ? { etaPruefen } : {}) });
     }
     const einfuhr = planeEinfuhr({ ...b, warenUsd: b.invoiceUsd ?? 0 }, "ankunft");
     const termin = { regelDatum: t.regelDatum, verschoben: t.verschoben, notiz: t.notiz, abgelaufenAm: t.abgelaufenAm };

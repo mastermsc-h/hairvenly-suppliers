@@ -91,7 +91,20 @@ check("Versandbereit = sofort", [p.bestellungen[0].zahlDatum, p.bestellungen[0].
 
 // Knapp: unter Puffer, aber positiv
 p = L.prognose(roh({ startSaldo: 50000, bestellungen: [best({ eta: "2026-10-25", restUsd: 50000 })] }), E0);
-check("Knapp + Fehlbetrag bis Puffer", [p.bestellungen[0].ampel, p.bestellungen[0].fehlbetrag], ["knapp", 9000]);
+// Ankunft 25.10. → Zahlung wäre 18.10., noch in Produktion → frühestens 24.10. (6 Tage mehr Einnahmen = 3000)
+check("Knapp + Fehlbetrag bis Puffer", [p.bestellungen[0].ampel, p.bestellungen[0].fehlbetrag], ["knapp", 6000]);
+// Noch in Produktion, Ankunft vorbei: Zahlung nicht heute, sondern frühestens in 7 Tagen — mit Hinweis (User 17.12.2026)
+const pvp = L.prognose(roh({ bestellungen: [best({ status: "in_production", eta: "2026-10-01" })] }), E0);
+check("In Produktion, Ankunft vorbei → Zahlung frühestens +7, nicht sofort", [pvp.bestellungen[0].zahlDatum, pvp.bestellungen[0].sofort], ["2026-10-24", false]);
+check("… Einfuhr erst nach Zahlung + Transit", pvp.bestellungen[0].einfuhr.datum, "2026-10-31");
+check("… Hinweis Ankunftsdatum aktualisieren", pvp.hinweise.some((h) => h.includes("Ankunftsdatum an der Bestellung prüfen")), true);
+const pk = L.prognose(roh({ bestellungen: [best({ status: "in_production", eta: null })] }), E0);
+check("Ohne Ankunftsdatum, in Produktion → frühestens +7", pk.bestellungen[0].zahlDatum, "2026-10-24");
+// Ankunft bald (21.10.), noch in Produktion: Zahlung frühestens +7, aber KEIN Hinweis (Datum noch nicht erreicht)
+const pb2 = L.prognose(roh({ bestellungen: [best({ status: "in_production", eta: "2026-10-21" })] }), E0);
+check("Ankunft noch nicht erreicht: Zahlung +7, ohne Prüf-Hinweis", [pb2.bestellungen[0].zahlDatum, pb2.ereignisse.some((x) => x.etaPruefen !== undefined)], ["2026-10-24", false]);
+check("Ankunft erreicht: Prüf-Hinweis am Termin", pvp.ereignisse.find((x) => x.art === "lieferant").etaPruefen, "2026-10-01");
+check("Versendet, Ankunft vorbei → sofort", L.prognose(roh({ bestellungen: [best({ status: "shipped", eta: "2026-10-01" })] }), E0).bestellungen[0].sofort, true);
 
 // Bereits bezahlt (Rest 0): keine Zahlung, aber Einfuhrabgaben
 p = L.prognose(roh({ bestellungen: [best({ restUsd: 0, status: "shipped" })] }), E0);
