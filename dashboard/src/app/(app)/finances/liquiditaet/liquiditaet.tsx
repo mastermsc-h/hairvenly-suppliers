@@ -237,7 +237,7 @@ export default function Liquiditaet({
   const manuellRaten = p.ereignisse.filter((x) => x.art === "manuell" && !x.unterwegs);
   // Größte Abgänge bis zum Tiefpunkt (für den Warnhinweis)
   const ursachen = useMemo(() => {
-    const NAMEN: Record<string, string> = { lieferant: "Amanda", manuell: "Ebru-Raten", einfuhr: "Einfuhrabgaben", steuer: "Steuern", nachbestellung: "Amanda-Nachbestellungen" };
+    const NAMEN: Record<string, string> = { lieferant: "Amanda", manuell: "Ebru-Raten", einfuhr: "Einfuhrabgaben", steuer: "Steuern", nachbestellung: "Amanda-Nachbestellungen", einzel: "Geplante Einzelzahlungen" };
     const sum = new Map<string, number>();
     for (const x of p.ereignisse) {
       if (x.datum > p.tiefpunkt.datum || x.betrag >= 0 || !NAMEN[x.art]) continue;
@@ -865,7 +865,7 @@ export default function Liquiditaet({
         </div>
         {zeigen.length > 0 && <ZahlungsListe zeilen={zahlListe} zeigen={zeigen} von={fensterVon} bis={fensterBis} onWaehlen={springeZu} />}
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-neutral-500">
-          {(["ust", "lst", "est", "gewst", "einfuhr", "lieferant", "manuell", "aktion"] as SymbolTyp[]).map((t) => (
+          {(["ust", "lst", "est", "gewst", "einfuhr", "lieferant", "manuell", "aktion", ...(p.ereignisse.some((x) => x.art === "einzel") ? ["einzel"] : [])] as SymbolTyp[]).map((t) => (
             <span key={t} className="inline-flex items-center gap-1">
               <TerminSymbol typ={t} /> {SYMBOLE[t].name}
             </span>
@@ -1310,6 +1310,7 @@ export default function Liquiditaet({
         </div>
         <EinmaligeKosten liste={e.einmaligeKosten ?? []} monate={roh.basis.monate} onChange={(l) => set("einmaligeKosten", l)} />
         <PersonalAenderungen liste={e.personalAenderungen ?? []} p={p} onChange={(l) => set("personalAenderungen", l)} />
+        <GeplanteZahlungen liste={e.geplanteZahlungen ?? []} start={p.start} onChange={(l) => set("geplanteZahlungen", l)} />
         <div className="mt-4 flex items-center gap-3">
           <button
             onClick={speichern}
@@ -1319,7 +1320,7 @@ export default function Liquiditaet({
             {saving ? <Loader2 size={14} className="animate-spin" /> : msg?.ok ? <Check size={14} /> : null}
             Speichern
           </button>
-          <button onClick={() => setE({ ...LIQ_DEFAULTS, aktion: e.aktion, weitereAktionen: e.weitereAktionen, steuerNachzahlungen: e.steuerNachzahlungen, einmaligeKosten: e.einmaligeKosten, personalAenderungen: e.personalAenderungen })} className="text-sm text-neutral-500 hover:text-neutral-900">Standardwerte</button>
+          <button onClick={() => setE({ ...LIQ_DEFAULTS, aktion: e.aktion, weitereAktionen: e.weitereAktionen, steuerNachzahlungen: e.steuerNachzahlungen, einmaligeKosten: e.einmaligeKosten, personalAenderungen: e.personalAenderungen, geplanteZahlungen: e.geplanteZahlungen })} className="text-sm text-neutral-500 hover:text-neutral-900">Standardwerte</button>
           {geaendert && !saving && <span className="text-xs text-amber-700">Vorschau zeigt ungespeicherte Annahmen</span>}
           {msg && <span className={`text-xs ${msg.ok ? "text-emerald-700" : "text-red-700"}`}>{msg.text}</span>}
         </div>
@@ -1673,6 +1674,40 @@ function EtaPruefen({ ev, link }: { ev: { etaPruefen?: string; orderId?: string 
         </Link>
       )}
     </span>
+  );
+}
+
+function GeplanteZahlungen({ liste, start, onChange }: { liste: LiqEinstellungen["geplanteZahlungen"]; start: string; onChange: (l: LiqEinstellungen["geplanteZahlungen"]) => void }) {
+  const set = (i: number, patch: Partial<LiqEinstellungen["geplanteZahlungen"][number]>) => onChange(liste.map((k, j) => (j === i ? { ...k, ...patch } : k)));
+  const inp = "rounded-lg border border-neutral-300 px-2 py-1 text-sm";
+  return (
+    <div className="mt-4 border-t border-neutral-100 pt-3">
+      <div className="text-xs font-medium text-neutral-600">
+        Geplante Einzelzahlungen (z. B. Bonus, Anschaffung, Jahresabschluss) — kommen zusätzlich zum Ø an diesem Tag in die Kurve
+      </div>
+      <div className="mt-2 space-y-1.5">
+        {liste.map((k, i) => (
+          <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
+            <input type="date" value={k.datum} onChange={(ev) => ev.target.value && set(i, { datum: ev.target.value })} className={inp} />
+            <select value={k.einnahme ? "ein" : "aus"} onChange={(ev) => set(i, { einnahme: ev.target.value === "ein" || undefined })} className={inp}>
+              <option value="aus">Ausgabe</option>
+              <option value="ein">Eingang</option>
+            </select>
+            <input type="number" min={0} step={100} value={k.betrag} onChange={(ev) => set(i, { betrag: Math.max(0, Number(ev.target.value) || 0) })} className={`${inp} w-28`} />
+            <span className="text-neutral-500">€</span>
+            <input value={k.notiz} placeholder="wofür" onChange={(ev) => set(i, { notiz: ev.target.value })} className={`${inp} flex-1 min-w-32`} />
+            {k.datum < start && <span className="text-xs text-amber-700">liegt vor heute — zählt nicht mehr (schon im Kontostand)</span>}
+            <button onClick={() => onChange(liste.filter((_, j) => j !== i))} className="text-xs text-neutral-500 underline decoration-dotted underline-offset-2 hover:text-red-700">entfernen</button>
+          </div>
+        ))}
+      </div>
+      <button
+        onClick={() => onChange([...liste, { datum: start, betrag: 0, notiz: "" }])}
+        className="mt-2 rounded-lg border border-neutral-300 px-3 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-50"
+      >
+        + Einzelzahlung
+      </button>
+    </div>
   );
 }
 

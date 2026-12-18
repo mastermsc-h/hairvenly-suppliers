@@ -45,5 +45,18 @@ check("Änderung vor dem Basiszeitraum: steckt ganz im Ø", L.personalKorrektur(
 const lstEv = (werte) => L.prognose({ ...roh, steuern: { ...roh.steuern, lstLetzte: werte, lstErledigtBis: "2026-11" } }, E).ereignisse.find((x) => x.steuer === "lst")?.betrag;
 check("LSt: Median bei Ausreißer", lstEv([4216, 4445, 9927]), -4445);
 check("LSt: unter 3 Werten weiter Ø", lstEv([4000, 4200]), -4100);
+// Geplante Einzelzahlungen (User 18.12.2026)
+const gz = [
+  { datum: "2026-12-20", betrag: 20000, notiz: "Bonus" },
+  { datum: "2027-01-05", betrag: 5000, notiz: "Erstattung", einnahme: true },
+  { datum: "2026-12-01", betrag: 999, notiz: "alt" },
+  { datum: "2028-01-01", betrag: 777, notiz: "zu spät" },
+];
+const pg0 = L.prognose(roh, E), pg1 = L.prognose(roh, { ...E, geplanteZahlungen: gz });
+const ez = pg1.ereignisse.filter((x) => x.art === "einzel").map((x) => [x.datum, x.betrag, x.label]);
+check("Einzelzahlungen: nur im Zeitraum, Vorzeichen", ez, [["2026-12-20", -20000, "Bonus"], ["2027-01-05", 5000, "Erstattung"]]);
+check("Einzelzahlungen: Kurve am Ende um −15.000", Math.round(pg1.tage.at(-1).saldo - pg0.tage.at(-1).saldo), -15000);
+check("Einzelzahlungen: Vergangenheit mit Hinweis", pg1.hinweise.some((h) => h.includes("„alt“")), true);
+check("Einzelzahlungen: keine Lieferantenzahlung", pg1.ereignisse.filter((x) => x.art === "einzel").some((x) => L.istLieferantenZahlung(x)), false);
 console.log(`liquiditaet-personal: ${pass} ok, ${fail} Fehler`);
 if (fail) { console.log(fails.join("\n")); process.exit(1); }

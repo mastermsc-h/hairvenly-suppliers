@@ -115,6 +115,10 @@ export interface LiqEinstellungen {
   /** Gehaltsänderungen ab einem Tag (Brutto/Monat, + Erhöhung/Neueinstellung, − Kündigung) — ändern die laufenden Abgänge
    *  um Brutto × AG_FAKTOR. Was davon schon im Basiszeitraum steckt, wird nicht doppelt gezählt. */
   personalAenderungen: Array<{ ab: string; bruttoMonat: number; notiz: string }>;
+  /** Geplante Einzelzahlungen an einem Tag (Bonus, Anschaffung, Jahresabschluss …) — betrag > 0 = Ausgabe,
+   *  einnahme = true → Eingang. Zusätzlich zum Ø, eigener Posten im Chart. Vergangene Tage zählen nicht mehr
+   *  (dann schon im Kontostand). */
+  geplanteZahlungen: Array<{ datum: string; betrag: number; notiz: string; einnahme?: boolean }>;
   /** @deprecated alte Einzel-Einstellung (bis 19.11.2026) → steuerNachzahlungen */
   steuerNachzahlung?: LiqSteuerNachzahlung | null;
 }
@@ -337,6 +341,7 @@ export const LIQ_DEFAULTS: LiqEinstellungen = {
   steuerNachzahlungen: [],
   einmaligeKosten: [],
   personalAenderungen: [],
+  geplanteZahlungen: [],
 };
 
 export function mitDefaults(e: Partial<LiqEinstellungen> | null | undefined): LiqEinstellungen {
@@ -810,7 +815,7 @@ export function kontoVerlauf(buchungen: VerlaufBuchung[], konten: Array<{ iban: 
 
 // ── Ereignisse + Prognose ───────────────────────────────────────────────────
 
-export type EreignisArt = "lieferant" | "manuell" | "einfuhr" | "steuer" | "nachbestellung" | "aktion";
+export type EreignisArt = "lieferant" | "manuell" | "einfuhr" | "steuer" | "nachbestellung" | "aktion" | "einzel";
 
 export interface Ereignis {
   datum: string;
@@ -1396,6 +1401,17 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
       behandlung: fuer.length ? "ersetzt" : "eingerechnet",
       text: fuer.length ? `ersetzt die geschätzten Einfuhrabgaben (${fuer.length === 1 ? "1 Lieferung" : `${fuer.length} Lieferungen`})` : "als Einfuhrabgabe eingerechnet",
     });
+  }
+
+  // 0c) Geplante Einzelzahlungen (Annahmen): eigener Posten am Tag; Vergangenheit steckt schon im Kontostand
+  for (const z of e.geplanteZahlungen ?? []) {
+    if (!z || !/^\d{4}-\d{2}-\d{2}$/.test(z.datum) || !(Number(z.betrag) > 0)) continue;
+    if (z.datum < start) {
+      hinweise.push(`Geplante Zahlung „${z.notiz || "ohne Notiz"}“ am ${deKurz(z.datum)} liegt vor dem Vorschau-Start — zählt nicht mehr (steckt schon im Kontostand). Bitte entfernen, falls erledigt.`);
+      continue;
+    }
+    if (z.datum > ende) continue;
+    ereignisse.push({ datum: z.datum, betrag: r2(z.einnahme ? z.betrag : -z.betrag), art: "einzel", label: z.notiz || (z.einnahme ? "Geplanter Eingang" : "Geplante Zahlung") });
   }
 
   // 1) Amanda-Bestellungen: Zahlung bei "versandbereit" (≈ Ankunft − X Tage), Einfuhrabgaben bei Ankunft

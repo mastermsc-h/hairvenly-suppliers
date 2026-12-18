@@ -412,7 +412,7 @@ function LaufendInfo({ roh, p, e }: { roh: LiqRohdaten; p: PrognoseErgebnis; e: 
   );
 }
 
-const ZAHL_NAMEN: Record<string, string> = { lieferant: "Amanda", manuell: "Ebru-Raten", nachbestellung: "Nachbestellungen", einfuhr: "Einfuhrabgaben", steuer: "Steuern" };
+const ZAHL_NAMEN: Record<string, string> = { lieferant: "Amanda", manuell: "Ebru-Raten", nachbestellung: "Nachbestellungen", einfuhr: "Einfuhrabgaben", steuer: "Steuern", einzel: "Geplante Einzelzahlungen" };
 
 /** Tagesgenaue Ansicht: Einnahmen − laufende Abgänge bis einschließlich `bis` (sonst null). */
 function flussBis(p: PrognoseErgebnis, bis: string): number | null {
