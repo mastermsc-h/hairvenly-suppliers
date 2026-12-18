@@ -2116,7 +2116,7 @@ export function tagesFluss(
     fluss.set(d, r2(einnahmen + abgaenge.reduce((s, x) => s + x.betrag, 0) + sonstProTag));
     const k = korrektur.get(d);
     if (k) korrNeu.set(d, r2(k * faktor[w]));
-    details.push({ datum: d, einnahmen: r2(einnahmen), abgaenge });
+    details.push({ datum: d, einnahmen: r2(einnahmen), abgaenge, ...(k ? { korrektur: r2(k * faktor[w]) } : {}) });
   }
   return { fluss, korrektur: korrNeu, details };
 }
@@ -2131,6 +2131,9 @@ export interface TagesFlussTag {
   einnahmen: number;
   /** Laufende Abgänge des Tages je Kategorie (negativ). */
   abgaenge: Array<{ kategorie: string; betrag: number }>;
+  /** Weniger Einnahmen an diesem Tag (Flaute nach der Aktion, nach Wochentag gewichtet) — steckt NICHT in
+   *  `einnahmen`/`abgaenge`, wird in der Kurve zusätzlich gerechnet. Nur zur Anzeige. */
+  korrektur?: number;
 }
 
 export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null | undefined, szenario?: LiqSzenario | null, optionen?: PrognoseOptionen): PrognoseErgebnis {

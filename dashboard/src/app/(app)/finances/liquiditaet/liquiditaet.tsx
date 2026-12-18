@@ -2237,7 +2237,13 @@ function TagesFluss({ f }: { f: TagesFlussTag }) {
   return (
     <div className="space-y-0.5 border-t border-neutral-100 pt-1 text-neutral-600">
       <div className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">Laufend (geschätzt nach Muster)</div>
-      <div><span className="tabular-nums font-medium text-emerald-700">+{eur(f.einnahmen)}</span> Einnahmen{f.einnahmen < 1 ? " (Wochenende — Bank bucht nicht)" : ""}</div>
+      <div><span className="tabular-nums font-medium text-emerald-700">+{eur(f.einnahmen)}</span> Einnahmen{f.einnahmen < 1 ? " (Wochenende — Bank bucht nicht)" : f.korrektur ? " (normal)" : ""}</div>
+      {!!f.korrektur && Math.abs(f.korrektur) >= 1 && (
+        <div className="text-amber-800">
+          <span className="tabular-nums font-medium">{f.korrektur < 0 ? "−" : "+"}{eur(Math.abs(f.korrektur))}</span> Flaute nach der Aktion
+          <span className="text-neutral-500"> → Einnahmen netto {eur(f.einnahmen + f.korrektur)}</span>
+        </div>
+      )}
       {gross.map((a) => (
         <div key={a.kategorie}>
           <span className="tabular-nums font-medium text-neutral-900">−{eur(-a.betrag)}</span>{" "}
