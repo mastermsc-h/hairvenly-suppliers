@@ -1734,7 +1734,11 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
 
   // 4) Lohnsteuer: Ø der letzten Anmeldungen, fällig am 10. des Folgemonats
   if (roh.steuern.lstLetzte.length) {
-    const lst = r2(roh.steuern.lstLetzte.reduce((s, x) => s + x, 0) / roh.steuern.lstLetzte.length);
+    // Ab 3 Monaten Median statt Ø: ein Monat mit Bonus/Einmalzahlung (Nov. 2026: 9.927 € statt ~4.400 €) soll
+    // nicht jede künftige Lohnsteuer-Schätzung hochziehen (User 18.12.2026).
+    const lw = [...roh.steuern.lstLetzte].sort((a, b) => a - b);
+    const lstMedian = lw.length >= 3;
+    const lst = r2(lstMedian ? (lw.length % 2 ? lw[(lw.length - 1) / 2] : (lw[lw.length / 2 - 1] + lw[lw.length / 2]) / 2) : lw.reduce((s, x) => s + x, 0) / lw.length);
     let m = roh.steuern.lstErledigtBis ? naechsterMonat(roh.steuern.lstErledigtBis) : monatVon(start);
     for (let i = 0; i < 48; i++, m = naechsterMonat(m)) {
       const faellig = faelligkeit("lst_anmeldung", m);
@@ -1750,7 +1754,7 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
         schaetzung: si.schaetzung,
         rechnung: si.soll !== undefined
           ? [{ text: si.schaetzung ? "Schätzung, eingetragen bei den Vorauszahlungen" : "Soll laut Vorauszahlungen", betrag: r2(si.soll) }]
-          : [{ text: `Ø der letzten ${roh.steuern.lstLetzte.length} Lohnsteuer-Anmeldungen (${roh.steuern.lstLetzte.map((x) => Math.round(x).toLocaleString("de-DE")).join(" · ")} €)`, betrag: lst }],
+          : [{ text: `${lstMedian ? "Mittlerer Wert (Median) — ein Ausreißer wie eine Bonus-Lohnsteuer zählt nicht —" : "Ø"} der letzten ${roh.steuern.lstLetzte.length} Lohnsteuer-Anmeldungen (${roh.steuern.lstLetzte.map((x) => Math.round(x).toLocaleString("de-DE")).join(" · ")} €)`, betrag: lst }],
       });
     }
   }

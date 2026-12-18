@@ -41,5 +41,9 @@ check("Kurve am Ende um die Summe besser", Math.round(p1.tage.at(-1).saldo - p0.
 check("Ergebnis listet die Zeilen", p1.personal.length, 3);
 check("Ohne Änderungen: nichts", L.prognose(roh, E).personal.length, 0);
 check("Änderung vor dem Basiszeitraum: steckt ganz im Ø", L.personalKorrektur(roh, { personalAenderungen: [{ ab: "2026-05-01", bruttoMonat: 1000, notiz: "" }] }, "2026-12-16", "2027-01-31").proTag.size, 0);
+// Lohnsteuer-Schätzung: Median ab 3 Werten — Bonus-Monat zieht nicht hoch (User 18.12.2026)
+const lstEv = (werte) => L.prognose({ ...roh, steuern: { ...roh.steuern, lstLetzte: werte, lstErledigtBis: "2026-11" } }, E).ereignisse.find((x) => x.steuer === "lst")?.betrag;
+check("LSt: Median bei Ausreißer", lstEv([4216, 4445, 9927]), -4445);
+check("LSt: unter 3 Werten weiter Ø", lstEv([4000, 4200]), -4100);
 console.log(`liquiditaet-personal: ${pass} ok, ${fail} Fehler`);
 if (fail) { console.log(fails.join("\n")); process.exit(1); }
