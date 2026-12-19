@@ -45,7 +45,7 @@ export default async function SteuertippsPage() {
   const basis: SteuertippsBasis = {
     jahr,
     gewinnJahr: p?.gewinnJahr ?? null,
-    gewinnQuelle: p ? `Hochrechnung aus ${p.monate} Monaten der Finanzübersicht (bis ${p.bisMonat})` : "keine Monatsdaten — Beispielwert",
+    gewinnQuelle: p ? `Hochrechnung aus ${p.monate} Monaten der Finanzübersicht (bis ${p.bisMonat})${p.vorjahr ? `, ${p.vorjahr}` : ""}` : "keine Monatsdaten — Beispielwert",
     hebesatz: Number(daten.gewstHebesatz) || 460,
     freibetrag: Number(daten.gewstFreibetrag) || 24_500,
     mitarbeiter: staff.count ?? 0,

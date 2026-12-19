@@ -398,6 +398,8 @@ export interface SteuerKasseDaten {
       bisMonat: string;
       gewinnBisher: number;
       gewinnJahr: number;
+      /** Herleitung der offenen Monate aus dem Vorjahr, z.B. „Dezember wie Dezember 2025 (…) → …“; null = Ø. */
+      vorjahr?: string | null;
       /** Gewinn je erfasstem Monat (gleiche Rechnung wie Einnahmen & Ausgaben). */
       /** umsatz/ware/kosten netto wie die Jahrestabelle dort (ware = Wareneinsatz, kosten = alle übrigen Ausgaben). */
       monatsGewinne?: Array<{ monat: string; gewinn: number; umsatz: number; ware: number; kosten: number; laufend: boolean }>;

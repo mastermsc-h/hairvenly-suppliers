@@ -70,5 +70,29 @@ near("mit EUSt: Zahllast sinkt um die Differenz", ohne.ustZahllast - mit.ustZahl
 near("EUSt ändert den Gewinn nicht", mit.gewinnVorSteuern, ohne.gewinnVorSteuern, 0.001);
 near("EUSt 0 (keine Einfuhr) = keine Vorsteuer auf Ware", null0.vstWare, 0, 0.001);
 
+// ── Hochrechnung offener Monate aus dem Vorjahresmonat (User 20.12.2026: Dezember wie Vorjahres-Dezember) ──
+const gm = Array.from({ length: 11 }, (_, i) => ({ monat: i + 1, gewinn: i === 10 ? 92_000 : 24_000 }));
+const ohneSz = S.gewinnStand(gm, 12);
+near("Ohne Schätzung: unverändert bisher ÷ n × 12", ohneSz.hochrechnung, (10 * 24_000 + 92_000) / 11 * 12, 0.01);
+check("Ohne Schätzung: Dezember aus dem Ø", ohneSz.offen.map((x) => [x.monat, x.quelle]), [[12, "schnitt"]]);
+const mitSz = S.gewinnStand(gm, 12, [{ monat: 12, gewinn: 9_000, shopBrutto: 119_000, salonBrutto: 38_000, materialRate: 54 }]);
+near("Mit Vorjahres-Dezember: bisher + 9.000", mitSz.hochrechnung, 10 * 24_000 + 92_000 + 9_000, 0.01);
+check("Herleitungstext", S.vorjahrText(mitSz.offen, 2026), "Dezember wie Dezember 2025 (Umsatz 157.000 €) → 9.000 €");
+check("Schätzung für abgeschlossenen Monat wird ignoriert", S.gewinnStand(gm, 12, [{ monat: 5, gewinn: 0, shopBrutto: 1, salonBrutto: 1, materialRate: 1 }]).hochrechnung, ohneSz.hochrechnung);
+check("Lücke vor dem letzten Monat bleibt Ø", S.gewinnStand(gm.filter((m) => m.monat !== 3), 12, [{ monat: 3, gewinn: 0, shopBrutto: 1, salonBrutto: 1, materialRate: 1 }]).offen.map((x) => [x.monat, x.quelle]), [[3, "schnitt"], [12, "schnitt"]]);
+const fertigIn = [
+  { monat: 10, input: { ...basis, shopMaterialRate: 54 } },
+  { monat: 11, input: { ...basis, shopBrutto: 450_000, shopMaterialRate: 58 } },
+  { monat: 9, input: { ...basis, shopMaterialRate: 52 } },
+];
+const sz = S.schaetzeOffeneMonate(fertigIn, [{ monat: 12, shopBrutto: 119_000, salonBrutto: 38_000 }], 2026);
+check("Schätzung nur für Dezember", sz.map((x) => x.monat), [12]);
+check("Ware-Quote = Median der abgeschlossenen Monate (BF-Monat verzerrt nicht)", sz[0].materialRate, 54);
+near("Gewinn = compute(Kosten wie letzter Monat, Umsatz Vorjahr, Median-Quote)", sz[0].gewinn,
+  S.compute({ ...basis, shopBrutto: 119_000, salonBrutto: 38_000, shopMaterialRate: 54 }, 2026).gewinnVorSteuern, 0.01);
+check("Ohne Vorjahres-Shopumsatz: keine Schätzung (→ Ø)", S.schaetzeOffeneMonate(fertigIn, [{ monat: 12, shopBrutto: null, salonBrutto: 38_000 }], 2026), []);
+near("Ohne Vorjahres-Salon: Ø Salon der abgeschlossenen Monate", S.schaetzeOffeneMonate(fertigIn, [{ monat: 12, shopBrutto: 119_000, salonBrutto: null }], 2026)[0].salonBrutto, 50_000, 0.01);
+check("Ohne abgeschlossene Monate: keine Schätzung", S.schaetzeOffeneMonate([], [{ monat: 12, shopBrutto: 1, salonBrutto: 1 }], 2026), []);
+
 console.log(`steuerrechnung: PASS: ${pass} ok, ${fail} Fehler`);
 if (fail) { console.log(fails.join("\n")); process.exit(1); }

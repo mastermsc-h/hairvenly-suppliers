@@ -47,7 +47,7 @@ export function schuldenPfad(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen>, p
   const neu = p.ebruNachbestellRechnungen.map((x) => ({ datum: x.datum, eur: x.usd / fx }));
   const zahlungen = p.ereignisse.filter((x) => (x.art === "lieferant" || x.art === "manuell") && !x.unterwegs).map((x) => ({ datum: x.datum, eur: -x.betrag }));
   // Steuernachzahlungen (inkl. nachgeforderter Vorauszahlungen) sind offen, bis sie gezahlt werden
-  const nachzahlungen = p.ereignisse.filter((x) => x.art === "steuer" && /Nachzahlung/.test(x.label)).map((x) => ({ datum: x.datum, eur: -x.betrag }));
+  const nachzahlungen = p.ereignisse.filter((x) => x.art === "steuer" && /Nachzahlung|nachgefordert/.test(x.label)).map((x) => ({ datum: x.datum, eur: -x.betrag }));
   const saldo = new Map(p.tage.map((t) => [t.datum, t.saldo]));
   // Lagerwert: verkaufbares Lager je Woche × Einkaufspreis (Dollar → Euro + Zoll)
   const zoll = 1 + e.zollSatz / 100;

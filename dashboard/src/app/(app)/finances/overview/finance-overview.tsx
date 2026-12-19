@@ -6,7 +6,7 @@ import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, 
 import type { EustMonat, FinanzInput, FinanzMitarbeiter, FinanzMonatsdaten, MitarbeiterGehaltsVerlauf, SalonUmsatzMonat, ShopifyUmsatzMonat, SteuerArt, SteuerPosten } from "@/lib/types";
 import { aktualisiereShopifyUmsatz, fetchEustJahr, fetchUstJahr, fetchFinanzJahr, fetchSalonUmsatzJahr, fetchShopifyUmsatzJahr, saveFinanzMonat } from "@/lib/actions/finanzen";
 import { fetchSteuerPosten, upsertSteuerIst } from "@/lib/actions/steuer";
-import { compute, gewinnStand, safeDiv, taxChain } from "@/lib/finanzen/steuerrechnung";
+import { compute, gewinnStand, safeDiv, schaetzeOffeneMonate, taxChain, vorjahrText } from "@/lib/finanzen/steuerrechnung";
 import type { UstMonat } from "@/lib/steuer/ust-monate";
 
 /** Status-Text des einheitlichen USt-Stands (wie UST_STATUS_TEXT, hier ohne Server-Import). */
@@ -88,9 +88,11 @@ type Props = {
   initialEust?: EustMonat[] | null;
   /** Einheitlicher USt-Stand je Monat (ladeUstMonate). Fehlt er, gilt die Rechnung des Monatsrechners. */
   initialUst?: UstMonat[] | null;
+  /** Umsatz der Vorjahresmonate (Hochrechnung offener Monate); leer → Ø. */
+  vorjahrUmsatz?: Array<{ monat: number; shopBrutto: number | null; salonBrutto: number | null }>;
 };
 
-export default function FinanceOverview({ locale, initialJahr, initialMonat, initialRows, initialSteuerPosten, initialShopify, initialSalon, staffEmployees, staffVerlauf = [], initialEust = null, initialUst = null }: Props) {
+export default function FinanceOverview({ locale, initialJahr, initialMonat, initialRows, initialSteuerPosten, initialShopify, initialSalon, staffEmployees, staffVerlauf = [], initialEust = null, initialUst = null, vorjahrUmsatz = [] }: Props) {
   const [personalOffen, setPersonalOffen] = useState(false);
   const [jahr, setJahr] = useState(initialJahr);
   const [monat, setMonat] = useState(initialMonat);
@@ -268,10 +270,17 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
   // Jahressummen = nur ABGESCHLOSSENE Monate (gewinnStand) — dieselbe Zahl wie Steuerkasse, Startseite,
   // Steuertipps und Hi. Ein schon erfasster laufender Monat steht in der Tabelle, zählt aber erst danach.
   const aktMonatJahr = jahr === initialJahr ? initialMonat : jahr < initialJahr ? null : 0;
+  // Offene Monate aus dem Umsatz des Vorjahresmonats (gleiche Rechnung wie Steuerkasse) — nur fürs laufende Jahr
+  const offenSchaetzung =
+    jahr === initialJahr && aktMonatJahr
+      ? schaetzeOffeneMonate(yearMonths.filter((r) => r.input && r.monat < aktMonatJahr).map((r) => ({ monat: r.monat, input: r.input! })), vorjahrUmsatz, jahr)
+      : [];
   const gStand = gewinnStand(
     yearMonths.filter((r) => r.calc).map((r) => ({ monat: r.monat, gewinn: r.calc!.gewinnVorSteuern })),
     aktMonatJahr,
+    offenSchaetzung,
   );
+  const hochVorjahr = vorjahrText(gStand.offen, jahr);
   const istFertig = (m: number) => aktMonatJahr === null || m < aktMonatJahr;
   const recorded = yearMonths.filter((r) => r.calc && istFertig(r.monat));
   const yrNetto = recorded.reduce((s, r) => s + r.calc!.totalNetto, 0);
@@ -445,6 +454,7 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
           months={yearMonths}
           sums={{ yrNetto, yrAusgaben, yrUst, yrGewinn, yrNettoGewinn }}
           hochrechnung={gStand.hochrechnung !== null && gStand.abgeschlossen < 12 ? gStand.hochrechnung : null}
+          hochVorjahr={hochVorjahr}
           laufendMonat={gStand.laufend?.monat ?? null}
           istJahr={istJahr}
           lstJahr={lstJahr}
@@ -1155,6 +1165,7 @@ function YearView({
   freibetrag,
   recordedCount,
   hochrechnung = null,
+  hochVorjahr = null,
   laufendMonat = null,
   onOpenMonth,
 }: {
@@ -1172,6 +1183,8 @@ function YearView({
   recordedCount: number;
   /** Gewinn aufs Jahr hochgerechnet (gewinnStand) — gleiche Zahl wie die Steuerkasse. */
   hochrechnung?: number | null;
+  /** Herleitung offener Monate aus dem Vorjahr („Dezember wie Dezember 2025 …“). */
+  hochVorjahr?: string | null;
   /** Erfasster, noch laufender Monat: steht in der Tabelle, zählt nicht in die Summe. */
   laufendMonat?: number | null;
   onOpenMonth: (m: number) => void;
@@ -1195,7 +1208,7 @@ function YearView({
         <KpiCard
           label={t(locale, "finance.pnl.profit")}
           value={fmt(sums.yrGewinn)}
-          desc={hochrechnung !== null ? `${jahr} bisher (${recordedCount} Monate) · aufs Jahr hochgerechnet ${fmt(hochrechnung)}` : `${jahr}`}
+          desc={hochrechnung !== null ? `${jahr} bisher (${recordedCount} Monate) · aufs Jahr hochgerechnet ${fmt(hochrechnung)}${hochVorjahr ? ` (${hochVorjahr})` : ""}` : `${jahr}`}
         />
         <KpiCard label={t(locale, "finance.net_profit.amount")} value={fmt(sums.yrNettoGewinn)} desc={t(locale, "finance.net_profit.after_all")} />
       </div>

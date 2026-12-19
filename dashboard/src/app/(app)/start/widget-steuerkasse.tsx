@@ -42,7 +42,7 @@ function Prognose({ p, jahr }: { p: NonNullable<SteuerKasseDaten["jahr"]["progno
     <div className="sk-prognose">
       <div className="sk-prognose-gewinn">
         <span>Gewinn Januar–{bis}: <b>{eur(p.gewinnBisher)}</b></span>
-        <span>→ aufs Jahr hochgerechnet <b>{eur(p.gewinnJahr)}</b></span>
+        <span>→ aufs Jahr hochgerechnet <b>{eur(p.gewinnJahr)}</b>{p.vorjahr ? <span className="opacity-70"> ({p.vorjahr})</span> : null}</span>
       </div>
       <div className="sk-prognose-tabelle" role="table">
         <div className="sk-prognose-zeile sk-prognose-th" role="row"><span /><span>Steuer laut Gewinn</span><span>− Vorauszahlungen</span><span>= {jahr} noch</span></div>

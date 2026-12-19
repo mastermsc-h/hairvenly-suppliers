@@ -228,7 +228,7 @@ function EstGewstKarte({ j }: { j: NonNullable<FinanzStart["estGewst"]> }) {
         <div className="rounded-2xl bg-neutral-50 p-3.5">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Gewinn aufs Jahr hochgerechnet</div>
           <div className="mt-1 text-xl font-bold tabular-nums text-neutral-900">{pr ? eur(pr.gewinnJahr) : "—"}</div>
-          {pr && <div className="text-[11px] text-neutral-500">bisher (Januar–{mName(pr.bisMonat)}): <b className="tabular-nums">{eur(pr.gewinnBisher)}</b> — wie in Einnahmen &amp; Ausgaben</div>}
+          {pr && <div className="text-[11px] text-neutral-500">bisher (Januar–{mName(pr.bisMonat)}): <b className="tabular-nums">{eur(pr.gewinnBisher)}</b> — wie in Einnahmen &amp; Ausgaben{pr.vorjahr ? `; ${pr.vorjahr}` : ""}</div>}
         </div>
         <div className="rounded-2xl bg-violet-50 p-3.5">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-violet-800/80">Steuer darauf</div>
@@ -282,7 +282,7 @@ function EstGewstKarte({ j }: { j: NonNullable<FinanzStart["estGewst"]> }) {
         </table>
       </div>
       <p className="mt-2 text-[11px] text-neutral-400">
-        Gewinn aus „Einnahmen & Ausgaben“ (abgeschlossene Monate, auf 12 hochgerechnet), Steuer nach Tarif inkl. Gewerbesteuer-Anrechnung. Personal-, Material- und
+        Gewinn aus „Einnahmen & Ausgaben“ (abgeschlossene Monate; fehlende Monate mit dem Umsatz des Vorjahresmonats und den Kosten wie zuletzt, ohne Vorjahreswert mit dem Ø), Steuer nach Tarif inkl. Gewerbesteuer-Anrechnung. Personal-, Material- und
         Fixkosten sind dort teils noch Schätzwerte; je genauer die Monate, desto genauer die Nachzahlung.
       </p>
     </Karte>

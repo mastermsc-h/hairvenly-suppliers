@@ -731,7 +731,7 @@ export interface LiqRohdaten {
   /** Physischer Lagerbestand je Qualität (Inventar-Tabs) — nur auf der Liquiditätsseite geladen. */
   lagerKg?: { glatt: number; wellig: number; stand: string | null; /** gesetzt, wenn ein Ersatzwert gilt (Sheet unvollständig) */ ersatz?: string | null } | null;
   /** Hochrechnung ESt/GewSt des laufenden Jahres (Finanzübersicht) — nur auf der Liquiditätsseite geladen. */
-  steuerPrognose?: { jahr: number; est: number; gewst: number; vzEst: number; vzGewst: number; nachEst: number; nachGewst: number; gewinnJahr: number; monate: number } | null;
+  steuerPrognose?: { jahr: number; est: number; gewst: number; vzEst: number; vzGewst: number; nachEst: number; nachGewst: number; gewinnJahr: number; monate: number; vorjahr?: string | null } | null;
   nachbestellung: {
     /** Ø bestellte kg/Monat (letzte 3 Monate) — war zuletzt Black-Friday-Vorrat, nicht Verbrauch. */
     kgProMonatAuto: number;
@@ -1798,6 +1798,8 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
   const massgeblich = (art: Kurz, quartalsJahr: number, vorDatum: (d: string) => boolean) =>
     bescheide.filter((b) => b.jahr < quartalsJahr && vorDatum(b.datum) && neuVz(b, art) !== null).sort((a, b) => a.jahr - b.jahr || a.datum.localeCompare(b.datum)).at(-1) ?? null;
   const nachgefordert = new Map<LiqSteuerNachzahlung, Record<Kurz, number>>(bescheide.map((b) => [b, { est: 0, gewst: 0 }]));
+  // Welche Quartale nachgefordert werden (für die Beschriftung: „Q1 2027 – Q1 2028“)
+  const nachQuartale = new Map<LiqSteuerNachzahlung, Record<Kurz, string[]>>(bescheide.map((b) => [b, { est: [], gewst: [] }]));
   for (const jahr of [sy, sy + 1, sy + 2, sy + 3]) {
     for (let q = 1; q <= 4; q++) {
       for (const [art, betrag, name] of [
@@ -1818,6 +1820,7 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
             const alt = vorher ? (neuVz(vorher, kurz) ?? 0) : (betrag ?? 0);
             const r = nachgefordert.get(b)!;
             r[kurz] = r2(r[kurz] + Math.max(0, neu - alt));
+            if (neu - alt > 0) nachQuartale.get(b)![kurz].push(zeitraum);
           }
         }
         const regel = si.soll === undefined && faellig ? massgeblich(kurz, jahr, (d) => d <= faellig) : null;
@@ -1889,18 +1892,41 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
       const extra = nachgefordert.get(nz)?.[kurz] ?? 0;
       if (datum > ende || betrag + extra <= 0.5) continue;
       const auto = (kurz === "est" ? nz.estEur : nz.gewstEur) == null;
-      ereignisse.push({
-        datum,
-        betrag: -r2(Math.max(0, betrag) + extra),
-        art: "steuer",
-        label: `${name} ${nz.jahr}${extra > 0 ? " + nachgeforderte Vorauszahlungen" : ""} (erwartet)`,
-        steuer: kurz,
-        schaetzung: true,
-        rechnung: [
-          { text: auto && sp ? `Jahressteuer ${nz.jahr} laut Hochrechnung (${sp.monate} Monate) minus gezahlte Vorauszahlungen` : "Betrag laut Eingabe", betrag: r2(Math.max(0, betrag)) },
-          ...(extra > 0 ? [{ text: "Erhöhung der schon fälligen Vorauszahlungen der Folgejahre (rückwirkend mit dem Bescheid)", betrag: r2(extra) }] : []),
-        ],
-      });
+      // Zwei getrennte Posten (User 20.12.2026: „das sollte im Chart ersichtlich sein, ich dachte es ist alles
+      // für 2026“): die Nachzahlung für das Steuerjahr und die rückwirkend erhöhten Vorauszahlungen der Folgejahre.
+      if (betrag > 0.5) {
+        ereignisse.push({
+          datum,
+          betrag: -r2(betrag),
+          art: "steuer",
+          label: `${name} ${nz.jahr} (erwartet)`,
+          steuer: kurz,
+          schaetzung: true,
+          rechnung: [
+            { text: auto && sp ? `Jahressteuer ${nz.jahr} laut Hochrechnung (${sp.monate} Monate${sp.vorjahr ? ` + ${sp.vorjahr}` : ""}) minus gezahlte Vorauszahlungen ${nz.jahr}` : "Betrag laut Eingabe", betrag: r2(betrag) },
+          ],
+        });
+      }
+      if (extra > 0.5) {
+        const qs = nachQuartale.get(nz)?.[kurz] ?? [];
+        const spanne = qs.length ? (qs.length > 1 ? `${qs[0]} – ${qs[qs.length - 1]}` : qs[0]) : "Folgejahre";
+        const kurzName = kurz === "est" ? "ESt" : "GewSt";
+        const neu = neuVz(nz, kurz);
+        ereignisse.push({
+          datum,
+          betrag: -r2(extra),
+          art: "steuer",
+          label: `${kurzName}-Vorauszahlungen ${spanne} nachgefordert (erwartet, nach Bescheid ${nz.jahr})`,
+          steuer: kurz,
+          schaetzung: true,
+          rechnung: [
+            {
+              text: `Steuer für ${spanne}, nicht für ${nz.jahr}: mit dem Bescheid ${nz.jahr} setzt das Finanzamt die Vorauszahlung auf ${neu !== null ? `${Math.round(neu).toLocaleString("de-DE")} € je Quartal (Jahressteuer ÷ 4)` : "Jahressteuer ÷ 4"} und fordert die Differenz für ${qs.length || "die"} schon fällige${qs.length === 1 ? "s" : "n"} Quartal${qs.length === 1 ? "" : "e"} auf einmal nach`,
+              betrag: r2(extra),
+            },
+          ],
+        });
+      }
     }
   }
 

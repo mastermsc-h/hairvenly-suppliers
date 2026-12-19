@@ -2,6 +2,7 @@ import { requireFeature } from "@/lib/auth";
 import { type Locale } from "@/lib/i18n";
 import { fetchEustJahr, fetchUstJahr, fetchFinanzJahr, fetchSalonUmsatzJahr, fetchShopifyUmsatzJahr, fetchStaffGehaelter, fetchStaffGehaltsVerlauf } from "@/lib/actions/finanzen";
 import { fetchSteuerPosten } from "@/lib/actions/steuer";
+import { ladeVorjahrUmsatz } from "@/lib/cockpit/daten";
 import FinanceOverview from "./finance-overview";
 import ZahlungsWarnungen from "../../zahlungs-warnungen";
 import UstWarnungen from "../../ust-warnungen";
@@ -11,7 +12,7 @@ export default async function FinanceOverviewPage() {
   const locale = (profile.language ?? "de") as Locale;
   const now = new Date();
   const jahr = now.getFullYear();
-  const [rows, posten, shopify, salon, staffEmployees, staffVerlauf, eust, ust] = await Promise.all([
+  const [rows, posten, shopify, salon, staffEmployees, staffVerlauf, eust, ust, vorjahrUmsatz] = await Promise.all([
     fetchFinanzJahr(jahr),
     fetchSteuerPosten(jahr),
     fetchShopifyUmsatzJahr(jahr),
@@ -28,6 +29,8 @@ export default async function FinanceOverviewPage() {
       console.warn("[finanzen] USt je Monat:", e instanceof Error ? e.message : e);
       return null;
     }),
+    // Umsatz der Vorjahresmonate für die Hochrechnung der offenen Monate (leer → Ø wie bisher)
+    ladeVorjahrUmsatz(jahr),
   ]);
 
   return (
@@ -46,6 +49,7 @@ export default async function FinanceOverviewPage() {
       staffVerlauf={staffVerlauf}
       initialEust={eust}
       initialUst={ust}
+      vorjahrUmsatz={vorjahrUmsatz}
     />
     </>
   );

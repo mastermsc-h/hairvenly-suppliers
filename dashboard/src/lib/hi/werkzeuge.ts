@@ -345,8 +345,9 @@ export async function fuehreAus(name: string, input: unknown): Promise<{ inhalt:
         return {
           inhalt: kuerzen({
             jahr: k.jahr.jahr,
-            hinweis: "Gleiche Zahlen wie Einnahmen & Ausgaben (Jahresansicht) und Steuerkasse. 'bisher' = abgeschlossene Monate; 'hochgerechnet' = bisher ÷ Monate × 12. Steuern auf den hochgerechneten Jahresgewinn.",
+            hinweis: "Gleiche Zahlen wie Einnahmen & Ausgaben (Jahresansicht) und Steuerkasse. 'bisher' = abgeschlossene Monate; 'hochgerechnet' = bisher + fehlende Monate (mit Umsatz des Vorjahresmonats und Kosten wie zuletzt, siehe hochrechnungVorjahr; ohne Vorjahreswert Ø je Monat). Steuern auf den hochgerechneten Jahresgewinn.",
             gewinnBisher: p.gewinnBisher,
+            hochrechnungVorjahr: p.vorjahr ?? null,
             monateAbgeschlossen: p.monate,
             bisMonat: p.bisMonat,
             gewinnHochgerechnet: p.gewinnJahr,

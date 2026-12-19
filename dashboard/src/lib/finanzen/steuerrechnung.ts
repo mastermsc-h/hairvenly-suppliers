@@ -168,25 +168,87 @@ export function compute(d: FinanzInput, jahr?: number) {
   };
 }
 
+/** Geschätzter Gewinn eines noch offenen Monats aus dem Vorjahresmonat (siehe schaetzeOffeneMonate). */
+export interface OffenSchaetzung {
+  monat: number;
+  gewinn: number;
+  shopBrutto: number;
+  salonBrutto: number;
+  materialRate: number;
+}
+
 /**
  * EINHEITLICHER Gewinn-Stand eines Jahres — Einnahmen & Ausgaben, Steuerkasse (Startseite, /finances,
  * Steuertipps, Liquidität) und Hi rechnen damit, damit überall dieselbe Zahl steht:
  * - bisher: Summe der ABGESCHLOSSENEN erfassten Monate (laufender Monat zählt erst, wenn er vorbei ist)
- * - hochrechnung: bisher + Ø je abgeschlossenem Monat × fehlende Monate (= bisher / n × 12)
+ * - hochrechnung: bisher + je fehlendem Monat (nach dem letzten abgeschlossenen) die Schätzung aus dem
+ *   Vorjahresmonat, sonst der Ø je abgeschlossenem Monat. Ohne Schätzungen = bisher / n × 12.
+ *   (User 20.12.2026: Dezember mit dem Vorjahres-Dezember — der Ø enthielt den Black-Friday-November.)
  * aktMonat = laufender Monat (1–12) im laufenden Jahr, null für vergangene Jahre (alles abgeschlossen).
  */
-export function gewinnStand(monate: Array<{ monat: number; gewinn: number }>, aktMonat: number | null) {
+export function gewinnStand(monate: Array<{ monat: number; gewinn: number }>, aktMonat: number | null, schaetzungen: OffenSchaetzung[] = []) {
   const sortiert = [...monate].sort((a, b) => a.monat - b.monat);
   const fertig = sortiert.filter((m) => aktMonat === null || m.monat < aktMonat);
   const bisher = fertig.reduce((s, m) => s + m.gewinn, 0);
   const n = fertig.length;
+  const bisMonat = n ? fertig[n - 1].monat : null;
+  const fertigSet = new Set(fertig.map((m) => m.monat));
+  const schnitt = n ? bisher / n : 0;
+  const offen: Array<{ monat: number; gewinn: number; quelle: "vorjahr" | "schnitt"; schaetzung?: OffenSchaetzung }> = [];
+  for (let m = 1; m <= 12 && n; m++) {
+    if (fertigSet.has(m)) continue;
+    const sz = bisMonat !== null && m > bisMonat ? schaetzungen.find((x) => x.monat === m) : undefined;
+    offen.push(sz ? { monat: m, gewinn: sz.gewinn, quelle: "vorjahr", schaetzung: sz } : { monat: m, gewinn: schnitt, quelle: "schnitt" });
+  }
   return {
     monate: sortiert,
     abgeschlossen: n,
-    bisMonat: n ? fertig[n - 1].monat : null,
+    bisMonat,
     bisher,
-    hochrechnung: n ? (bisher / n) * 12 : null,
+    hochrechnung: n ? bisher + offen.reduce((s, x) => s + x.gewinn, 0) : null,
+    /** Fehlende Monate der Hochrechnung und woher ihr Wert kommt. */
+    offen,
     /** Erfasster, noch laufender Monat (nicht in bisher). */
     laufend: aktMonat === null ? null : sortiert.find((m) => m.monat === aktMonat) ?? null,
   };
+}
+
+const MONATSNAMEN = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+
+/** Kurztext für die Herleitung, z.B. „Dezember wie Dezember 2025 (Umsatz 157.000 €) → 9.900 €“; null ohne Vorjahresmonate. */
+export function vorjahrText(offen: ReturnType<typeof gewinnStand>["offen"], jahr: number): string | null {
+  const vj = offen.filter((x) => x.quelle === "vorjahr" && x.schaetzung);
+  if (!vj.length) return null;
+  const eur = (x: number) => `${Math.round(x).toLocaleString("de-DE")} €`;
+  return vj
+    .map((x) => `${MONATSNAMEN[x.monat - 1]} wie ${MONATSNAMEN[x.monat - 1]} ${jahr - 1} (Umsatz ${eur(x.schaetzung!.shopBrutto + x.schaetzung!.salonBrutto)}) → ${eur(x.gewinn)}`)
+    .join(" · ");
+}
+
+/**
+ * Gewinn der noch offenen Monate (nach dem letzten abgeschlossenen) aus dem Umsatz des Vorjahresmonats:
+ * Shop- und Salon-Umsatz wie im Vorjahresmonat, alle Kosten wie der letzte abgeschlossene Monat, Ware-Quote
+ * des Shops = Median der abgeschlossenen Monate (ein Aktionsmonat mit Rabatten verzerrt sie sonst).
+ * Ohne Shop-Umsatz im Vorjahresmonat keine Schätzung (gewinnStand nimmt dann den Ø).
+ */
+export function schaetzeOffeneMonate(
+  fertig: Array<{ monat: number; input: FinanzInput }>,
+  vorjahr: Array<{ monat: number; shopBrutto: number | null; salonBrutto: number | null }>,
+  jahr: number,
+): OffenSchaetzung[] {
+  if (!fertig.length) return [];
+  const sortiert = [...fertig].sort((a, b) => a.monat - b.monat);
+  const vorlage = sortiert[sortiert.length - 1].input;
+  const raten = sortiert.map((m) => m.input.shopMaterialRate).filter((x) => Number.isFinite(x) && x > 0).sort((a, b) => a - b);
+  const median = raten.length ? (raten.length % 2 ? raten[(raten.length - 1) / 2] : (raten[raten.length / 2 - 1] + raten[raten.length / 2]) / 2) : vorlage.shopMaterialRate;
+  const salonSchnitt = sortiert.reduce((s, m) => s + (m.input.salonBrutto || 0), 0) / sortiert.length;
+  const out: OffenSchaetzung[] = [];
+  for (let m = sortiert[sortiert.length - 1].monat + 1; m <= 12; m++) {
+    const v = vorjahr.find((x) => x.monat === m);
+    if (!v || !v.shopBrutto || v.shopBrutto <= 0) continue;
+    const salonBrutto = v.salonBrutto && v.salonBrutto > 0 ? v.salonBrutto : salonSchnitt;
+    const c = compute({ ...vorlage, shopBrutto: v.shopBrutto, salonBrutto, shopMaterialRate: median, eustKonto: undefined }, jahr);
+    out.push({ monat: m, gewinn: c.gewinnVorSteuern, shopBrutto: v.shopBrutto, salonBrutto, materialRate: median });
+  }
+  return out;
 }
