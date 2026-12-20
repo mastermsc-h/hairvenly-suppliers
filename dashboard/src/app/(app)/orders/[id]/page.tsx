@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { ExternalLink, Weight, Package as PackageIcon, DollarSign, CreditCard, Pencil, ChevronDown, FileSpreadsheet } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
@@ -26,6 +27,7 @@ import DocumentItem from "./document-item";
 import QuickDocs from "./quick-docs";
 import BackLink from "./back-link";
 import OrderItemsSection from "./order-items-section";
+import BestellWaechter from "./bestell-waechter";
 import StatusDropdown from "./status-dropdown";
 import ShipmentsSection from "./shipments-section";
 import SyncEtaButton from "./sync-eta-button";
@@ -276,6 +278,18 @@ export default async function OrderDetailPage({
               <EditPanel order={o} isAdmin={profile.is_admin} locale={locale} />
             </div>
           </section>
+
+          {/* Bestell-Wächter „nur das Nötigste" — nur intern, nur solange die Bestellung noch änderbar ist */}
+          {!isSupplier && items.length > 0 && ["draft", "sent_to_supplier", "confirmed", "in_production"].includes(o.status) && (
+            <Suspense fallback={null}>
+              <BestellWaechter
+                label={o.label}
+                lieferant={sup?.name ?? null}
+                region={o.region ?? null}
+                positionen={items.map((i) => ({ methode: i.method_name, laenge: i.length_value, farbe: i.color_name, mengeG: Number(i.quantity) || 0 }))}
+              />
+            </Suspense>
+          )}
 
           {/* Order Items (from Wizard) */}
           {(items.length > 0 || canEditItems) && (
