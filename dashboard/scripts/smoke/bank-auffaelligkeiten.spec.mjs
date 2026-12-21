@@ -137,6 +137,15 @@ check("Konto im Minus → rot", regeln([], opts({ salden: [{ iban: SPK, saldo: -
   check("Bonus-Überweisungen + weniger Stunden (Nermin) + Neue (Sedra) Ende Jan.", posten("Löhne/Personal").filter(([d]) => d.startsWith("2027-01")).map(([, b]) => b), [-1620.94]);
   check("Krankenkassen-Nachberechnung → üblicher Beitrag (Feb.)", posten("Krankenkassen").map(([, b]) => b), [-773.63]);
   check("Löhne Feb. ohne Bonus", Math.round(lohnFeb), -4794);
+  // Neue Mitarbeiterin: Okt.-Gehalt am 02.11. nachgezahlt, Nov.-Gehalt pünktlich am 26.11. → im Dez. nur einmal (Ende)
+  const tuana = [p("2026-10-29", -2000, "ALINA CHURILOVA"), p("2026-11-26", -2000, "ALINA CHURILOVA"),
+                 p("2026-11-02", -1343.04, "TUANA DURMUS"), p("2026-11-26", -1343.04, "TUANA DURMUS")];
+  const vt = A.prognoseKonto(tuana, TARGO, 0, "2026-12-21", 35);
+  const tuanaTage = vt.tage.filter((t) => t.posten.some((x) => x.label === "Löhne/Personal")).map((t) => [t.datum, t.summe]);
+  check("Nachgezahltes Gehalt zählt nicht als zweite Monatszahlung", tuanaTage, [["2026-12-29", -3343.04]]);
+  // Echt zweimal im Monat (schon im Monat davor) → bleibt zweimal
+  const zwei = [p("2026-10-05", -500, "AB SCHLAG"), p("2026-10-28", -900, "AB SCHLAG"), p("2026-11-05", -500, "AB SCHLAG"), p("2026-11-26", -900, "AB SCHLAG")];
+  check("Zwei feste Termine im Monat bleiben", A.prognoseKonto(zwei, TARGO, 0, "2026-12-21", 35).tage.map((t) => t.datum), ["2026-12-29", "2027-01-05"]);
   // Geplante Zahlungen aus der Liquiditätsvorschau: nur Gehaltskonto-Posten, keine Steuern
   const plan = A.geplanteFuersGehaltskonto([
     { datum: "2026-12-28", betrag: 10000, notiz: "Bonus Dez. Manager: netto 2 × ~5.000 € (am 28.12. überwiesen)" },

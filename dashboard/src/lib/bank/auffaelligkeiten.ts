@@ -213,8 +213,19 @@ export function prognoseKonto(txs: AuffTx[], iban: string, saldo: number, heute:
   const personMitVorgeschichte = new Set(
     eigene.filter((t) => (t.booking_date.startsWith(m2) || t.booking_date.startsWith(m3)) && personVon(t)).map((t) => `${gruppeVon(t)}|${personVon(t)}`),
   );
+  // Neue Mitarbeiterin: Kam im Vormonat zweimal etwas (Anfang: erstes Gehalt nachgezahlt, Ende: Gehalt
+  // pünktlich) und im Monat davor noch nichts, gilt nur der spätere Termin. Wer schon vorher bezahlt wurde,
+  // behält seinen Termin (eine zusätzliche Überweisung ist dann Bonus o. Ä. und fällt unten raus).
+  const haelfte = (t: AuffTx) => (Number(t.booking_date.slice(8, 10)) >= 22 ? "E" : "A");
+  const termine = (ym: string, person: string, g: string) =>
+    new Set(eigene.filter((t) => t.booking_date.startsWith(ym) && personVon(t) === person && gruppeVon(t) === g).map(haelfte));
+  const roh1Einmal = roh1.filter((t) => {
+    const person = personVon(t);
+    if (!person || haelfte(t) === "E" || termine(m1, person, gruppeVon(t)).size < 2) return true;
+    return termine(m2, person, gruppeVon(t)).size > 0;
+  });
   const jeFein = new Map<string, AuffTx[]>();
-  for (const t of roh1) jeFein.set(feinVon(t), [...(jeFein.get(feinVon(t)) ?? []), t]);
+  for (const t of roh1Einmal) jeFein.set(feinVon(t), [...(jeFein.get(feinVon(t)) ?? []), t]);
   const vorlage: AuffTx[] = [];
   for (const [fein, xs] of jeFein) {
     const haupt = xs.reduce((m, t) => (Math.abs(t.amount) > Math.abs(m.amount) ? t : m), xs[0]);
