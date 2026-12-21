@@ -86,8 +86,8 @@ export async function ladeFinanzStart(): Promise<FinanzStart> {
     ladePrognose(),
     ladeHy(),
     ladeUstMonate(jahr, sb),
-    alle<{ account_iban: string | null; booking_date: string; amount: number; kategorie: string | null }>((from, to) =>
-      sb.from("bank_transactions").select("account_iban, booking_date, amount, kategorie").gte("booking_date", cfVon).order("booking_date").order("id").range(from, to),
+    alle<{ account_iban: string | null; booking_date: string; amount: number; kategorie: string | null; steuer_split: Array<{ art: string; betrag: number }> | null }>((from, to) =>
+      sb.from("bank_transactions").select("account_iban, booking_date, amount, kategorie, steuer_split").gte("booking_date", cfVon).order("booking_date").order("id").range(from, to),
     ),
     sb.from("shopify_umsatz_monat").select("monat, netto").gte("monat", `${jahr - 1}-01`).then((r) => (r.data ?? []) as Array<{ monat: string; netto: number }>),
     // ESt/GewSt-Jahr aus der Steuerkasse (ladePrognose ist per Request gecacht, kein Doppel-Laden)
@@ -242,7 +242,12 @@ export async function ladeFinanzStart(): Promise<FinanzStart> {
     posten.push({ label: GEHALT_LABEL[k] ?? KATEGORIE_BY_KEY[k]?.label ?? k, monat: r0(proMonat(-summe)), gruppe: "gehalt" });
   }
   // Lohnsteuer läuft vom Shopify-Konto, gehört aber zu den Personalkosten
-  const lst = tx.filter((t) => t.kategorie === "st_lohnsteuer" && t.booking_date >= basisVon && t.booking_date < basisBis).reduce((s, t) => s - Number(t.amount), 0);
+  // inkl. Lohnsteuer-Anteil aus Sammel-Abbuchungen des Finanzamts (steuer_split)
+  const lst = tx.filter((t) => t.booking_date >= basisVon && t.booking_date < basisBis).reduce((s, t) => {
+    if (t.kategorie === "st_lohnsteuer") return s - Number(t.amount);
+    const teil = (t.steuer_split ?? []).filter((x) => x.art === "lst_anmeldung").reduce((a2, x) => a2 + Number(x.betrag), 0);
+    return teil ? s + teil * (Number(t.amount) < 0 ? 1 : -1) : s;
+  }, 0);
   if (lst > 0) posten.push({ label: "Lohnsteuer", monat: r0(proMonat(lst)), gruppe: "gehalt" });
   for (const x of roh.basis.laufend) {
     if (aus.has(x.kategorie) || x.kategorie === "umbuchung_gehalt") continue;

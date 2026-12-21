@@ -68,6 +68,16 @@ const mit = P.prognose(monate, "2026-12", { abrechnung: r, mitglieder });
 check("Mit Lohnabr.: exakt + EGYM", [mit.ausLohnabrechnung, mit.netto, mit.sv, mit.lohnsteuer], [true, r2(12284.76 + 351.05), 18946.4, 10819.27]);
 check("Mit Lohnabr.: Teams aus Mitarbeiterliste", mit.abteilungen.map((a) => [a.team, a.personen]).sort(), [["management", ["Mustafa"]], ["marketing", ["Thu Thao Ta"]], ["ohne", []], ["salon", ["Tanja Darcin"]]].sort());
 check("Lohnabr. anderer Monat → ignoriert", P.prognose(monate, "2027-01", { abrechnung: r, mitglieder }).ausLohnabrechnung, false);
+// ── Lohnsteuer in einer Sammel-Abbuchung des Finanzamts (Mai 2026: LSt April + GewSt + USt, Kategorie st_ust) ──
+{
+  const tx = (d, amount, kategorie, purpose, steuer_split = null) => ({ booking_date: d, amount, kategorie, counterparty_name: null, purpose, account_iban: "DE00", steuer_split });
+  const m = P.berechnePersonalkosten([
+    tx("2026-04-15", -3106.7, "st_lohnsteuer", "LOHNST MRZ.26", [{ art: "lst_anmeldung", jahr: 2026, betrag: 3106.7, zeitraum: "2026-03" }]),
+    tx("2026-05-15", -36303.71, "st_ust", "LOHNST APR.26 GEW.ST UMS.ST", [{ art: "lst_anmeldung", jahr: 2026, betrag: 3156.86, zeitraum: "2026-04" }, { art: "gewst_vz", jahr: 2026, betrag: 1025, zeitraum: "Q2 2026" }, { art: "ust_va", jahr: 2026, betrag: 32121.85, zeitraum: "2026-03" }]),
+  ], []);
+  const apr = m.find((x) => x.monat === "2026-04");
+  check("Sammel-Abbuchung: nur LSt-Anteil, April vollständig", [apr?.lohnsteuer, apr?.vollstaendig], [3156.86, true]);
+}
 function r2(n) { return Math.round(n * 100) / 100; }
 
 if (fail) { console.error(fails.join("\n")); console.error(`\nFAIL: ${fail} / ${pass + fail}`); process.exit(1); }

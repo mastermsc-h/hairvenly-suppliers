@@ -199,6 +199,15 @@ export function berechnePersonalkosten(txs: PersonalTx[], members: StaffMember[]
       const a = get(lstMonat(tx));
       a.lst += betrag;
       a.lstGebucht = true;
+    } else {
+      // Sammel-Abbuchung des Finanzamts (z. B. LSt + USt + GewSt in einer Buchung, Kategorie st_ust):
+      // nur der Lohnsteuer-Anteil laut Aufteilung zählt zum Personal.
+      for (const x of tx.steuer_split ?? []) {
+        if (x.art !== "lst_anmeldung" || !/^\d{4}-\d{2}$/.test(x.zeitraum)) continue;
+        const a = get(x.zeitraum);
+        a.lst += Number(x.betrag) * (Number(tx.amount) < 0 ? 1 : -1);
+        a.lstGebucht = true;
+      }
     }
   }
 

@@ -5,9 +5,11 @@ import {
   Area, Bar, BarChart, Cell, ComposedChart, Line, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import {
-  ArrowRight, Banknote, CalendarClock, CircleDollarSign, HeartPulse, Landmark, LineChart, PiggyBank, Receipt, ShoppingBag, Scissors, TrendingDown, TrendingUp, Wallet,
+  ArrowRight, Banknote, Users, CalendarClock, CircleDollarSign, HeartPulse, Landmark, LineChart, PiggyBank, Receipt, ShoppingBag, Scissors, TrendingDown, TrendingUp, Wallet,
 } from "lucide-react";
 import type { FinanzStart, UstStatus } from "@/lib/finanzen/start";
+import type { Mitarbeiterkosten } from "@/lib/finanzen/mitarbeiterkosten";
+import { teamMeta } from "@/lib/staff/teams";
 
 const MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
 const KURZ = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
@@ -290,7 +292,133 @@ function EstGewstKarte({ j }: { j: NonNullable<FinanzStart["estGewst"]> }) {
 }
 
 // ── Seite ─────────────────────────────────────────────────────────────────────
-export default function FinanzStartAnsicht({ d }: { d: FinanzStart }) {
+const MK_FARBEN = { netto: "#6366f1", sv: "#ec4899", lohnsteuer: "#f59e0b" } as const;
+const MK_QUELLE: Record<"konto" | "lohnabrechnung" | "prognose", { text: string; chip: string }> = {
+  konto: { text: "laut Konto", chip: "bg-neutral-100 text-neutral-600" },
+  lohnabrechnung: { text: "laut Lohnabrechnung", chip: "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200" },
+  prognose: { text: "Prognose", chip: "bg-amber-50 text-amber-700 ring-1 ring-amber-200" },
+};
+
+/** Gesamte Mitarbeiterkosten: Löhne netto + Krankenkassen + Lohnsteuer — dieselbe Rechnung wie /staff/members. */
+function MitarbeiterkostenKarte({ mk }: { mk: Mitarbeiterkosten }) {
+  const a = mk.aktuell;
+  const chart = mk.monate.map((m) => ({ ...m, label: mKurz(m.monat) }));
+  const diff = a && mk.schnitt3 ? a.gesamt / mk.schnitt3 - 1 : null;
+  const maxTeam = Math.max(1, ...mk.abteilungen.map((x) => x.gesamt));
+  const teile = a ? [
+    { key: "netto" as const, label: "Löhne netto", wert: a.netto },
+    { key: "sv" as const, label: "Krankenkassen", wert: a.sv },
+    { key: "lohnsteuer" as const, label: "Lohnsteuer", wert: a.lohnsteuer },
+  ] : [];
+  return (
+    <Karte
+      titel="Mitarbeiterkosten gesamt"
+      untertitel="Löhne netto + Krankenkassen (AN + AG) + Lohnsteuer — alles, was fürs Personal rausgeht"
+      icon={<Users size={17} />}
+      farbe="bg-violet-100 text-violet-700"
+      rechts={<Mehr href="/staff/members">je Person</Mehr>}
+    >
+      <div className="grid gap-6 lg:grid-cols-5">
+        <div className="space-y-4 lg:col-span-2">
+          {a && (
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium uppercase tracking-wide text-neutral-500">{mName(a.monat)} {a.monat.slice(0, 4)}</span>
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${MK_QUELLE[a.quelle].chip}`}>{MK_QUELLE[a.quelle].text}</span>
+              </div>
+              <div className="mt-1 text-3xl font-bold tabular-nums tracking-tight text-neutral-900">{eur(a.gesamt)}</div>
+              <div className="mt-0.5 text-xs text-neutral-500">
+                {mk.personen > 0 && <>{mk.personen} Personen · </>}
+                {diff !== null && (
+                  <span className={diff > 0.05 ? "font-medium text-rose-600" : diff < -0.05 ? "font-medium text-emerald-600" : ""}>
+                    {diff >= 0 ? "▲" : "▼"} {Math.abs(Math.round(diff * 100))} % ggü. Ø der letzten 3 Monate ({kEur(mk.schnitt3 ?? 0)})
+                  </span>
+                )}
+              </div>
+              <div className="mt-3 flex h-3 overflow-hidden rounded-full bg-neutral-100">
+                {teile.map((t) => <div key={t.key} style={{ width: `${(t.wert / Math.max(1, a.gesamt)) * 100}%`, background: MK_FARBEN[t.key] }} />)}
+              </div>
+              <div className="mt-2 space-y-1">
+                {teile.map((t) => (
+                  <div key={t.key} className="flex items-center justify-between text-xs">
+                    <span className="flex items-center gap-1.5 text-neutral-700"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: MK_FARBEN[t.key] }} />{t.label}</span>
+                    <span className="tabular-nums font-medium text-neutral-900">{eur(t.wert)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-2xl bg-violet-50 p-3">
+              <div className="text-[10px] font-medium uppercase tracking-wide text-violet-700">Jahr {mk.jahr.jahr}</div>
+              <div className="text-lg font-bold tabular-nums text-neutral-900">{kEur(mk.jahr.summe)}</div>
+              <div className="text-[11px] text-neutral-500">{mk.jahr.monate} Monate{mk.jahr.monate ? ` · Ø ${kEur(mk.jahr.summe / mk.jahr.monate)}/Monat` : ""}</div>
+            </div>
+            <div className="rounded-2xl bg-neutral-50 p-3">
+              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">Ø letzte 3 Monate</div>
+              <div className="text-lg font-bold tabular-nums text-neutral-900">{mk.schnitt3 !== null ? kEur(mk.schnitt3) : "–"}</div>
+              <div className="text-[11px] text-neutral-500">pro Monat, laut Konto</div>
+            </div>
+          </div>
+          {mk.jahr.erstattung > 0 && (
+            <p className="text-[11px] text-neutral-500">Erstattungen (Bundesagentur/Krankenkasse) {mk.jahr.jahr}: +{eur(mk.jahr.erstattung)} — in den Summen nicht abgezogen.</p>
+          )}
+        </div>
+
+        <div className="lg:col-span-3">
+          <div className="h-56">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chart} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
+                <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={11} />
+                <YAxis tickFormatter={achseK} tickLine={false} axisLine={false} fontSize={11} width={40} />
+                <Tooltip
+                  cursor={{ fill: "rgba(0,0,0,0.03)" }}
+                  formatter={(v, name) => [eur(Number(v)), name === "netto" ? "Löhne netto" : name === "sv" ? "Krankenkassen" : "Lohnsteuer"]}
+                  labelFormatter={(_, p) => {
+                    const m = p?.[0]?.payload as (typeof chart)[number] | undefined;
+                    return m ? `${mName(m.monat)} ${m.monat.slice(0, 4)} · ${eur(m.gesamt)} · ${MK_QUELLE[m.quelle].text}` : "";
+                  }}
+                />
+                <Bar dataKey="netto" stackId="p" fill={MK_FARBEN.netto} maxBarSize={34} isAnimationActive={false}>
+                  {chart.map((m) => <Cell key={m.monat} fillOpacity={m.quelle === "prognose" ? 0.45 : 1} />)}
+                </Bar>
+                <Bar dataKey="sv" stackId="p" fill={MK_FARBEN.sv} maxBarSize={34} isAnimationActive={false}>
+                  {chart.map((m) => <Cell key={m.monat} fillOpacity={m.quelle === "prognose" ? 0.45 : 1} />)}
+                </Bar>
+                <Bar dataKey="lohnsteuer" stackId="p" fill={MK_FARBEN.lohnsteuer} radius={[5, 5, 0, 0]} maxBarSize={34} isAnimationActive={false}>
+                  {chart.map((m) => <Cell key={m.monat} fillOpacity={m.quelle === "prognose" ? 0.45 : 1} />)}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-x-4 text-[11px] text-neutral-500">
+            <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: MK_FARBEN.netto }} /> Löhne netto</span>
+            <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: MK_FARBEN.sv }} /> Krankenkassen</span>
+            <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: MK_FARBEN.lohnsteuer }} /> Lohnsteuer</span>
+            <span>· nach Lohnmonat</span>
+          </div>
+          {mk.abteilungen.length > 0 && a && (
+            <div className="mt-4 space-y-1.5">
+              <div className="text-[11px] font-medium uppercase tracking-wide text-neutral-500">{mName(a.monat)} je Abteilung (inkl. anteiliger Abgaben)</div>
+              {mk.abteilungen.map((t) => {
+                const tm = t.team === "ohne" ? { label: "Ohne Zuordnung", bar: "bg-neutral-400" } : teamMeta(t.team);
+                return (
+                  <div key={t.team} className="flex items-center gap-2 text-xs">
+                    <span className="w-28 shrink-0 truncate text-neutral-700">{tm.label}{t.personen ? ` (${t.personen})` : ""}</span>
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-neutral-100"><div className={`h-full rounded-full ${tm.bar}`} style={{ width: `${(t.gesamt / maxTeam) * 100}%` }} /></div>
+                    <span className="w-16 shrink-0 text-right tabular-nums font-medium text-neutral-900">{kEur(t.gesamt)}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </Karte>
+  );
+}
+
+export default function FinanzStartAnsicht({ d, mk = null }: { d: FinanzStart; mk?: Mitarbeiterkosten | null }) {
   const monatGesamt = d.umsatz.shop + d.umsatz.salon;
   const jahrGesamt = d.umsatz.jahrShop + d.umsatz.jahrSalon;
   const tief = d.liquiditaet.tiefpunkt;
@@ -497,6 +625,9 @@ export default function FinanzStartAnsicht({ d }: { d: FinanzStart }) {
             <p className="mt-3 text-[11px] text-neutral-400">Ohne Ware, Einfuhrabgaben und Steuern (außer Lohnsteuer). Privatentnahmen sind kein Betriebsaufwand.</p>
           </Karte>
         </div>
+
+        {/* Mitarbeiterkosten gesamt (nur Admin) */}
+        {mk && mk.monate.length > 0 && <MitarbeiterkostenKarte mk={mk} />}
 
         {/* Einkommen- und Gewerbesteuer */}
         {d.estGewst && <EstGewstKarte j={d.estGewst} />}

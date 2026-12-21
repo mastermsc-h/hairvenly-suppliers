@@ -7,8 +7,7 @@ import type {
 } from "@/lib/types";
 import MembersClient from "./members-client";
 import PersonalkostenCard from "./personalkosten-card";
-import { berechnePersonalkosten, type PersonalTx } from "@/lib/staff/personalkosten";
-import { ladeLohnabrechnungen } from "@/lib/lohn/laden";
+import { ladePersonalkosten } from "@/lib/staff/personalkosten-laden";
 
 export const dynamic = "force-dynamic";
 const STAFF_FEATURE = "staff" as FeatureKey;
@@ -47,25 +46,8 @@ export default async function StaffMembersPage() {
 
   const today = new Date().toISOString().slice(0, 10);
 
-  // Personalkosten aus echten Bankabgängen (Targobank: Netto + Krankenkassen, Sparkasse: Lohnsteuer)
-  const seit = new Date();
-  seit.setMonth(seit.getMonth() - 16);
-  const personalTx: PersonalTx[] = [];
-  for (let from = 0; ; from += 1000) {
-    const { data: page, error } = await svc
-      .from("bank_transactions")
-      .select("booking_date, amount, kategorie, counterparty_name, purpose, account_iban, steuer_split")
-      .in("kategorie", ["aus_personal", "aus_sozialversicherung", "st_lohnsteuer", "ein_erstattung_personal"])
-      .gte("booking_date", seit.toISOString().slice(0, 10))
-      .order("booking_date")
-      .range(from, from + 999);
-    if (error || !page) break;
-    personalTx.push(...(page as PersonalTx[]));
-    if (page.length < 1000) break;
-  }
-  const personalkosten = berechnePersonalkosten(personalTx, (data ?? []) as StaffMember[]);
-  const lohnabrechnung = (await ladeLohnabrechnungen(svc, today.slice(0, 7))).find((a) => a.monat === today.slice(0, 7)) ?? null;
-  const mitglieder = ((data ?? []) as StaffMember[]).map((m) => ({ name: m.name, team: m.team, active: m.active }));
+  // Personalkosten aus echten Bankabgängen + Lohnabrechnung (dieselbe Quelle wie /finances)
+  const pk = await ladePersonalkosten(svc, (data ?? []) as StaffMember[]);
 
   return (
     <div className="p-4 md:p-6">
@@ -76,7 +58,7 @@ export default async function StaffMembersPage() {
         </p>
       </div>
       <div className="mb-6">
-        <PersonalkostenCard monate={personalkosten} heute={today} lohnabrechnung={lohnabrechnung} mitglieder={mitglieder} />
+        <PersonalkostenCard monate={pk.monate} heute={today} lohnabrechnung={pk.lohnabrechnung} mitglieder={pk.mitglieder} />
       </div>
       <MembersClient
         members={(data ?? []) as StaffMember[]}
