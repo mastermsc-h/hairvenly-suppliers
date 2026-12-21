@@ -15,6 +15,7 @@
 
 import type { StaffMember } from "@/lib/types";
 import type { SteuerSplit } from "@/lib/bank/kategorien";
+import { namePasst, type Lohnabrechnung } from "@/lib/lohn/datev";
 
 export interface PersonalTx {
   booking_date: string;
@@ -55,6 +56,8 @@ export interface MonatKosten {
 }
 
 export interface Prognose extends MonatKosten {
+  /** true = exakte Zahlen aus der importierten Lohnabrechnung statt Median-Schätzung. */
+  ausLohnabrechnung?: boolean;
   /** Basis-Monate (vollständig), aus denen der Median gebildet wurde. */
   basis: string[];
   /** Im Prognosemonat schon abgebucht (Netto + SV + LSt, nach Lohnmonat). */
@@ -245,10 +248,14 @@ function median(xs: number[]): number {
  * Monate fällt dadurch heraus (Median statt Durchschnitt).
  * Berücksichtigt werden aktive Mitarbeiter, die im letzten vollständigen Monat bezahlt wurden.
  */
-export function prognose(monate: MonatKosten[], monat: string): Prognose | null {
+export function prognose(
+  monate: MonatKosten[], monat: string,
+  lohn?: { abrechnung: Lohnabrechnung | null; mitglieder: Array<Pick<StaffMember, "name" | "team" | "active">> },
+): Prognose | null {
   const basisMonate = monate.filter((m) => m.vollstaendig && m.monat < monat).slice(0, 3);
   if (basisMonate.length === 0) return null;
   const letzter = basisMonate[0];
+  const abr = lohn?.abrechnung && lohn.abrechnung.monat === monat ? lohn.abrechnung : null;
 
   const nettoJePosten = new Map<string, { team: string; aktiv: boolean; werte: number[] }>();
   for (const m of basisMonate) {
@@ -259,13 +266,28 @@ export function prognose(monate: MonatKosten[], monat: string): Prognose | null 
     }
   }
   const imLetzten = new Set(letzter.posten.map((p) => p.key));
-  const posten = [...nettoJePosten.entries()]
+  let posten = [...nettoJePosten.entries()]
     .filter(([key, x]) => imLetzten.has(key) && x.aktiv)
     .map(([key, x]) => ({ key, team: x.team, aktiv: true, betrag: r2(median(x.werte)) }));
+  let sv = median(basisMonate.map((m) => m.sv));
+  let lst = median(basisMonate.map((m) => m.lohnsteuer));
+
+  // Lohnabrechnung des Monats importiert → exakte Auszahlungen je Person, Beitragsnachweise, Lohnsteuer-Anmeldung.
+  // Weitere Abgänge ohne Lohnabrechnung (z. B. Firmenfitness-Rechnung) bleiben als Schätzung dabei.
+  if (abr) {
+    const mitglieder = lohn!.mitglieder;
+    const ausAbr = abr.personen.map((p) => {
+      const m = mitglieder.filter((x) => namePasst(x.name, p.name));
+      const mg = m.length === 1 ? m[0] : null;
+      return { key: mg ? mg.name : p.name, team: mg ? mg.team : "ohne", aktiv: true, betrag: r2(p.auszahlung) };
+    });
+    const weitere = posten.filter((p) => !abr.personen.some((x) => namePasst(p.key, x.name)) && !mitglieder.some((m) => m.name === p.key));
+    posten = [...ausAbr, ...weitere];
+    sv = abr.kk_summe;
+    if (abr.lohnsteuer !== null) lst = abr.lohnsteuer;
+  }
 
   const netto = posten.reduce((s, p) => s + p.betrag, 0);
-  const sv = median(basisMonate.map((m) => m.sv));
-  const lst = median(basisMonate.map((m) => m.lohnsteuer));
   const abgaben = sv + lst;
   const erstattung = median(basisMonate.map((m) => m.erstattung));
 
@@ -301,5 +323,6 @@ export function prognose(monate: MonatKosten[], monat: string): Prognose | null 
     nachErstattung: r2(netto + abgaben - erstattung),
     basis: basisMonate.map((m) => m.monat),
     bereitsGebucht: gebucht ? gebucht.gesamt : 0,
+    ausLohnabrechnung: !!abr,
   };
 }

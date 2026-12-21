@@ -15,6 +15,7 @@ import { salonUmsatzJahr } from "@/lib/finanzen/salon-umsatz";
 import { ladeGewerbeMarkiert } from "@/lib/gewerbe";
 import type { FinanzMonatsdaten } from "@/lib/types";
 import { compute, gewinnStand, schaetzeOffeneMonate, taxChain, vorjahrText } from "@/lib/finanzen/steuerrechnung";
+import { ladeLohnabrechnungen, lohnAlsKosten } from "@/lib/lohn/laden";
 import type {
   Ampel, AuslandDaten, BesucherDaten, ChatDaten, CockpitLayout, Eintrag, EintragArt, HyDaten, KampagneDaten,
   GewerbeDaten, GeburtstageDaten, TeamDaten, LiqGruppe, LiquiditaetDaten, PflichtenDaten, SteuerArt, SteuerKasseDaten, PflichtPosten, ShopifyDaten, Signal, TotesKapitalDaten, InstagramDaten, IgAnfragenDaten, IgAnfragenPeriode, WerbungDaten, UmsatzDaten,
@@ -817,11 +818,12 @@ export const ladeSteuerKasse = cache(async (horizont = 100): Promise<SteuerKasse
   let prognose: SteuerKasseDaten["jahr"]["prognose"] = null;
   try {
     const sb = createServiceClient();
-    const [rowsRes, shopRes, salon, vorjahr] = await Promise.all([
+    const [rowsRes, shopRes, salon, vorjahr, lohnAbr] = await Promise.all([
       sb.from("finanz_monatsdaten").select("*").eq("jahr", jahrNr).order("monat"),
       sb.from("shopify_umsatz_monat").select("monat, netto").gte("monat", `${jahrNr}-01`).lte("monat", `${jahrNr}-12`),
       salonUmsatzJahr(jahrNr),
       ladeVorjahrUmsatz(jahrNr),
+      ladeLohnabrechnungen(sb, `${jahrNr}-01`),
     ]);
     if (rowsRes.error) throw new Error(rowsRes.error.message);
     const rows = (rowsRes.data ?? []) as FinanzMonatsdaten[];
@@ -838,7 +840,8 @@ export const ladeSteuerKasse = cache(async (horizont = 100): Promise<SteuerKasse
       const c = compute(inp, jahrNr);
       return { monat: r.monat, gewinn: c.gewinnVorSteuern, umsatz: c.totalNetto, ware: c.matTotalNetto, kosten: c.totalExpensesNetto - c.matTotalNetto, daten: r.daten, inp };
     });
-    const schaetzungen = schaetzeOffeneMonate(monate.filter((m) => m.monat < aktMonat).map((m) => ({ monat: m.monat, input: m.inp })), vorjahr, jahrNr);
+    const schaetzungen = schaetzeOffeneMonate(monate.filter((m) => m.monat < aktMonat).map((m) => ({ monat: m.monat, input: m.inp })), vorjahr, jahrNr,
+      Object.fromEntries(lohnAbr.map((a) => [a.monat, lohnAlsKosten(a)])));
     const stand = gewinnStand(monate, aktMonat, schaetzungen);
     if (stand.abgeschlossen && stand.bisMonat !== null && stand.hochrechnung !== null) {
       const gewinnBisher = stand.bisher;
@@ -1027,11 +1030,12 @@ const kurzDatum = (iso: string) => `${Number(iso.slice(8, 10))}.${Number(iso.sli
  */
 export const ladeGewinnJahr = cache(async (jahr: number): Promise<{ jahr: number; abgeschlossen: number; bisMonat: number | null; bisher: number; hochrechnung: number | null }> => {
   const sb = createServiceClient();
-  const [rowsRes, shopRes, salon, vorjahr] = await Promise.all([
+  const [rowsRes, shopRes, salon, vorjahr, lohnAbr] = await Promise.all([
     sb.from("finanz_monatsdaten").select("*").eq("jahr", jahr).order("monat"),
     sb.from("shopify_umsatz_monat").select("monat, netto").gte("monat", `${jahr}-01`).lte("monat", `${jahr}-12`),
     salonUmsatzJahr(jahr),
     ladeVorjahrUmsatz(jahr),
+    ladeLohnabrechnungen(sb, `${jahr}-01`),
   ]);
   if (rowsRes.error) throw new Error(rowsRes.error.message);
   const rows = (rowsRes.data ?? []) as FinanzMonatsdaten[];
@@ -1047,7 +1051,8 @@ export const ladeGewinnJahr = cache(async (jahr: number): Promise<{ jahr: number
     if (!inp.salonManuell && sa) inp = { ...inp, salonBrutto: sa.brutto };
     return { monat: row.monat, gewinn: compute(inp, jahr).gewinnVorSteuern, inp };
   });
-  const schaetzungen = aktMonat === null ? [] : schaetzeOffeneMonate(monate.filter((m) => m.monat < aktMonat).map((m) => ({ monat: m.monat, input: m.inp })), vorjahr, jahr);
+  const schaetzungen = aktMonat === null ? [] : schaetzeOffeneMonate(monate.filter((m) => m.monat < aktMonat).map((m) => ({ monat: m.monat, input: m.inp })), vorjahr, jahr,
+    Object.fromEntries(lohnAbr.map((a) => [a.monat, lohnAlsKosten(a)])));
   const st = gewinnStand(monate, aktMonat, schaetzungen);
   return { jahr, abgeschlossen: st.abgeschlossen, bisMonat: st.bisMonat, bisher: r0(st.bisher), hochrechnung: st.hochrechnung === null ? null : r0(st.hochrechnung) };
 });

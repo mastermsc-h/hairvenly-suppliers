@@ -1,6 +1,6 @@
 // Gewinn- und Steuerrechnung der Finanzübersicht (rein, ohne React) — genutzt von
 // /finances/overview und vom Startbildschirm (Steuerkasse: Nachzahlung ESt/GewSt).
-import type { FinanzInput } from "@/lib/types";
+import type { FinanzInput, FinanzMitarbeiter } from "@/lib/types";
 
 export function nettoFromBrutto(brutto: number, ustRate: number) {
   return brutto / (1 + ustRate / 100);
@@ -235,6 +235,8 @@ export function schaetzeOffeneMonate(
   fertig: Array<{ monat: number; input: FinanzInput }>,
   vorjahr: Array<{ monat: number; shopBrutto: number | null; salonBrutto: number | null }>,
   jahr: number,
+  /** Exakte Personalkosten aus importierten Lohnabrechnungen (lohnAlsKosten) je Monat „YYYY-MM“ — statt Vorlage. */
+  lohn: Record<string, FinanzMitarbeiter[]> = {},
 ): OffenSchaetzung[] {
   if (!fertig.length) return [];
   const sortiert = [...fertig].sort((a, b) => a.monat - b.monat);
@@ -247,7 +249,9 @@ export function schaetzeOffeneMonate(
     const v = vorjahr.find((x) => x.monat === m);
     if (!v || !v.shopBrutto || v.shopBrutto <= 0) continue;
     const salonBrutto = v.salonBrutto && v.salonBrutto > 0 ? v.salonBrutto : salonSchnitt;
-    const c = compute({ ...vorlage, shopBrutto: v.shopBrutto, salonBrutto, shopMaterialRate: median, eustKonto: undefined }, jahr);
+    const exakt = lohn[`${jahr}-${String(m).padStart(2, "0")}`];
+    const personal = exakt ? { employees: exakt, agRate: 0 } : {};
+    const c = compute({ ...vorlage, ...personal, shopBrutto: v.shopBrutto, salonBrutto, shopMaterialRate: median, eustKonto: undefined }, jahr);
     out.push({ monat: m, gewinn: c.gewinnVorSteuern, shopBrutto: v.shopBrutto, salonBrutto, materialRate: median });
   }
   return out;

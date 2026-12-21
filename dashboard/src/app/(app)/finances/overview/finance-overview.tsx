@@ -88,11 +88,13 @@ type Props = {
   initialEust?: EustMonat[] | null;
   /** Einheitlicher USt-Stand je Monat (ladeUstMonate). Fehlt er, gilt die Rechnung des Monatsrechners. */
   initialUst?: UstMonat[] | null;
+  /** Exakte Personalkosten je Monat „YYYY-MM“ aus importierten Lohnabrechnungen (Vorbefüllung + Hochrechnung). */
+  lohnKosten?: Record<string, FinanzMitarbeiter[]>;
   /** Umsatz der Vorjahresmonate (Hochrechnung offener Monate); leer → Ø. */
   vorjahrUmsatz?: Array<{ monat: number; shopBrutto: number | null; salonBrutto: number | null }>;
 };
 
-export default function FinanceOverview({ locale, initialJahr, initialMonat, initialRows, initialSteuerPosten, initialShopify, initialSalon, staffEmployees, staffVerlauf = [], initialEust = null, initialUst = null, vorjahrUmsatz = [] }: Props) {
+export default function FinanceOverview({ locale, initialJahr, initialMonat, initialRows, initialSteuerPosten, initialShopify, initialSalon, staffEmployees, staffVerlauf = [], initialEust = null, initialUst = null, vorjahrUmsatz = [], lohnKosten = {} }: Props) {
   const [personalOffen, setPersonalOffen] = useState(false);
   const [jahr, setJahr] = useState(initialJahr);
   const [monat, setMonat] = useState(initialMonat);
@@ -194,11 +196,14 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
   // Vorbefüllung für einen leeren Monat: letzter erfasster Monat davor, sonst Vorjahres-Dezember,
   // sonst Defaults mit den aktuellen Gehältern aus dem Mitarbeiter-Bereich
   function prefillFor(j: number, m: number): FinanzInput {
+    // Liegt die Lohnabrechnung des Monats vor, gelten ihre exakten Personalkosten (wie Steuerkasse/Mitarbeiter)
+    const lohn = lohnKosten[`${j}-${String(m).padStart(2, "0")}`];
+    const mitLohn = (x: FinanzInput): FinanzInput => (lohn ? { ...x, employees: lohn, agRate: 0 } : x);
     for (let p = m - 1; p >= 1; p--) {
       const hit = effective(j, p);
-      if (hit) return hit;
+      if (hit) return mitLohn(hit);
     }
-    return effective(j - 1, 12) ?? { ...DEFAULTS, employees: staffEmployees };
+    return mitLohn(effective(j - 1, 12) ?? { ...DEFAULTS, employees: staffEmployees });
   }
 
   const k = keyOf(jahr, monat);
@@ -273,7 +278,7 @@ export default function FinanceOverview({ locale, initialJahr, initialMonat, ini
   // Offene Monate aus dem Umsatz des Vorjahresmonats (gleiche Rechnung wie Steuerkasse) — nur fürs laufende Jahr
   const offenSchaetzung =
     jahr === initialJahr && aktMonatJahr
-      ? schaetzeOffeneMonate(yearMonths.filter((r) => r.input && r.monat < aktMonatJahr).map((r) => ({ monat: r.monat, input: r.input! })), vorjahrUmsatz, jahr)
+      ? schaetzeOffeneMonate(yearMonths.filter((r) => r.input && r.monat < aktMonatJahr).map((r) => ({ monat: r.monat, input: r.input! })), vorjahrUmsatz, jahr, lohnKosten)
       : [];
   const gStand = gewinnStand(
     yearMonths.filter((r) => r.calc).map((r) => ({ monat: r.monat, gewinn: r.calc!.gewinnVorSteuern })),

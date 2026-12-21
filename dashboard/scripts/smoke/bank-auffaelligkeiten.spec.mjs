@@ -13,7 +13,8 @@ import { readFileSync } from "fs";
 import ts from "typescript";
 const tr = (p) => ts.transpileModule(readFileSync(p, "utf8"), { compilerOptions: { module: "ESNext", target: "ES2022" } }).outputText;
 const load = (p) => import("data:text/javascript;base64," + Buffer.from(tr(p)).toString("base64"));
-const A = await load("src/lib/bank/auffaelligkeiten.ts");
+const datevUrl = "data:text/javascript;base64," + Buffer.from(tr("src/lib/lohn/datev.ts")).toString("base64");
+const A = await import("data:text/javascript;base64," + Buffer.from(tr("src/lib/bank/auffaelligkeiten.ts").replace(/from "\.\.\/lohn\/datev"/, `from "${datevUrl}"`)).toString("base64"));
 const R = await load("src/lib/bank/rows.ts");
 
 let pass = 0, fail = 0; const fails = [];
@@ -202,5 +203,33 @@ check("Bank-Abruf 30 Std. alt → rot", A.pruefeKonten([], opts({ letzterAbruf: 
   check("Schlüssel-Format passt zur Abhak-Aktion", res.every((w) => /^[a-z_0-9]+:[0-9a-f-]{36}$/i.test(w.schluessel)), true);
 }
 
+{
+  // Lohnabrechnung Dez. 2026 importiert → exakte Auszahlungen je Person + Krankenkassen-Summe am 29.12.,
+  // geplante Bonus-Posten entfallen, Firmen (EGYM) und KK-Erstattungen bleiben, Ausgetretene fehlen im Januar.
+  const p = (d, a, name) => tx(d, a, null, `ECHTZEITÜBERWEISUNG INLAND  TBOL ${name} GEHALT`, "aus_personal", TARGO);
+  const kk = (d, a, n = "AOK") => tx(d, a, n, "Beitraege", "aus_sozialversicherung", TARGO);
+  const hist = [
+    p("2026-10-29", -1876.08, "TANJA DARCIN"), p("2026-11-30", -1876.08, "TANJA DARCIN"),
+    p("2026-10-29", -2000.25, "THU THAO TA"), p("2026-11-26", -2000.25, "THU THAO TA"),
+    p("2026-10-02", -3015.71, "MEHMET CAKMAK"), p("2026-11-02", -3015.71, "MEHMET CAKMAK"), p("2026-12-01", -3015.71, "MEHMET CAKMAK"),
+    tx("2026-10-22", -351.05, "EGYM Wellpass GmbH", "Rechnung", "aus_personal", TARGO), tx("2026-11-23", -351.05, "EGYM Wellpass GmbH", "Rechnung", "aus_personal", TARGO),
+    kk("2026-10-28", -20000), kk("2026-11-26", -21000),
+    tx("2026-10-28", 1090, "AOK", "Erstattung", "aus_sozialversicherung", TARGO), tx("2026-11-26", 1090, "AOK", "Erstattung", "aus_sozialversicherung", TARGO),
+  ];
+  const abr = { monat: "2026-12", netto_summe: 0, kk_summe: 28859.38, lohnsteuer: 10819.27, kassen: [],
+    personen: [{ name: "Tanja Darcin", auszahlung: 1876.08, austritt: "2026-12-31" }, { name: "Thu Thao Ta", auszahlung: 2000.25, austritt: null },
+               { name: "Mehmet Cakmak", auszahlung: 8436.02, austritt: null }, { name: "Yilmaz Köksal", auszahlung: 166.8, austritt: null }] };
+  const ta = [{ person: "mehmet cakmak", fuer_monat: "2027-01", neues_datum: "2026-12-31" }];
+  const plan = [{ datum: "2026-12-28", betrag: -10000, label: "Geplant: Bonus" }, { datum: "2027-01-10", betrag: -8900, label: "Geplant: KK" }];
+  const v = A.prognoseKonto(hist, TARGO, 0, "2026-12-21", 40, plan, { lohnabrechnungen: [abr], terminAenderungen: ta });
+  const am = (d) => v.tage.find((t) => t.datum === d)?.posten.map((x) => [x.label, Math.round(x.betrag)]) ?? [];
+  check("Lohnabr.: 29.12. Krankenkassen exakt + Thu Thao + Minijob", am("2026-12-29").sort(), [["Erstattung Krankenkasse", 1090], ["Krankenkassen", -28859], ["Löhne/Personal", -2167]].sort());
+  check("Lohnabr.: 31.12. Tanja exakt + Mehmet inkl. Bonus (vorgezogen)", am("2026-12-31"), [["Löhne/Personal", -10312]]);
+  check("Lohnabr.: geplanter Bonus/KK entfällt", v.tage.some((t) => t.posten.some((x) => x.label.startsWith("Geplant"))), false);
+  check("Lohnabr.: EGYM (Firma) bleibt", am("2026-12-23"), [["Löhne/Personal", -351]]);
+  check("Lohnabr.: Tanja (Austritt 31.12.) nicht mehr Ende Januar", v.tage.filter((t) => t.datum >= "2027-01-20").flatMap((t) => t.posten).filter((x) => x.label === "Löhne/Personal" && x.betrag < -1000).map((x) => Math.round(x.betrag)), [-2000]);
+  const ohne = A.prognoseKonto(hist, TARGO, 0, "2026-12-21", 40, plan, { terminAenderungen: ta });
+  check("Ohne Lohnabr.: Plan + Vorlage wie bisher", ohne.tage.some((t) => t.posten.some((x) => x.label === "Geplant: Bonus")), true);
+}
 if (fail) { console.error(fails.join("\n")); console.error(`\nFAIL: ${fail} / ${pass + fail}`); process.exit(1); }
 console.log(`PASS: ${pass} / ${pass + fail}`);

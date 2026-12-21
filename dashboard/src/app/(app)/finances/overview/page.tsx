@@ -3,6 +3,8 @@ import { type Locale } from "@/lib/i18n";
 import { fetchEustJahr, fetchUstJahr, fetchFinanzJahr, fetchSalonUmsatzJahr, fetchShopifyUmsatzJahr, fetchStaffGehaelter, fetchStaffGehaltsVerlauf } from "@/lib/actions/finanzen";
 import { fetchSteuerPosten } from "@/lib/actions/steuer";
 import { ladeVorjahrUmsatz } from "@/lib/cockpit/daten";
+import { createServiceClient } from "@/lib/supabase/server";
+import { ladeLohnabrechnungen, lohnAlsKosten } from "@/lib/lohn/laden";
 import FinanceOverview from "./finance-overview";
 import ZahlungsWarnungen from "../../zahlungs-warnungen";
 import UstWarnungen from "../../ust-warnungen";
@@ -12,7 +14,7 @@ export default async function FinanceOverviewPage() {
   const locale = (profile.language ?? "de") as Locale;
   const now = new Date();
   const jahr = now.getFullYear();
-  const [rows, posten, shopify, salon, staffEmployees, staffVerlauf, eust, ust, vorjahrUmsatz] = await Promise.all([
+  const [rows, posten, shopify, salon, staffEmployees, staffVerlauf, eust, ust, vorjahrUmsatz, lohnAbr] = await Promise.all([
     fetchFinanzJahr(jahr),
     fetchSteuerPosten(jahr),
     fetchShopifyUmsatzJahr(jahr),
@@ -31,7 +33,10 @@ export default async function FinanceOverviewPage() {
     }),
     // Umsatz der Vorjahresmonate für die Hochrechnung der offenen Monate (leer → Ø wie bisher)
     ladeVorjahrUmsatz(jahr),
+    // Exakte Personalkosten aus importierten Lohnabrechnungen (nur Admin, wie die Gehälter)
+    profile.is_admin ? ladeLohnabrechnungen(createServiceClient(), `${jahr - 1}-12`) : Promise.resolve([]),
   ]);
+  const lohnKosten = Object.fromEntries(lohnAbr.map((a) => [a.monat, lohnAlsKosten(a)]));
 
   return (
     <>
@@ -50,6 +55,7 @@ export default async function FinanceOverviewPage() {
       initialEust={eust}
       initialUst={ust}
       vorjahrUmsatz={vorjahrUmsatz}
+      lohnKosten={lohnKosten}
     />
     </>
   );

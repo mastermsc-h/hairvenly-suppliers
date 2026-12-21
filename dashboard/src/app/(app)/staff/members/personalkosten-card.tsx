@@ -5,6 +5,8 @@ import { Wallet } from "lucide-react";
 import { Card, CardHead } from "../staff-ui";
 import { teamMeta } from "@/lib/staff/teams";
 import { prognose, type MonatKosten, type AbteilungKosten } from "@/lib/staff/personalkosten";
+import type { Lohnabrechnung } from "@/lib/lohn/datev";
+import type { StaffMember } from "@/lib/types";
 
 const eur = (n: number) => n.toLocaleString("de-DE", { maximumFractionDigits: 0 }) + " €";
 const MONATSNAME = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
@@ -39,12 +41,17 @@ function zusammen(monate: MonatKosten[], teiler: number): Omit<MonatKosten, "mon
   };
 }
 
-export default function PersonalkostenCard({ monate, heute }: { monate: MonatKosten[]; heute: string }) {
+export default function PersonalkostenCard({ monate, heute, lohnabrechnung = null, mitglieder = [] }: {
+  monate: MonatKosten[]; heute: string;
+  /** Importierte Lohnabrechnung des laufenden Monats (exakte Zahlen statt Prognose). */
+  lohnabrechnung?: Lohnabrechnung | null;
+  mitglieder?: Array<Pick<StaffMember, "name" | "team" | "active">>;
+}) {
   const aktMonat = heute.slice(0, 7);
   // Laufender Monat ist nie vollständig → dafür gibt es die Prognose
   const liste = monate.filter((m) => m.netto > 0 && m.monat < aktMonat);
   const komplett = liste.filter((m) => m.vollstaendig);
-  const prog = useMemo(() => prognose(monate, aktMonat), [monate, aktMonat]);
+  const prog = useMemo(() => prognose(monate, aktMonat, { abrechnung: lohnabrechnung, mitglieder }), [monate, aktMonat, lohnabrechnung, mitglieder]);
   const start: Ansicht = prog ? { kind: "prognose" } : liste[0] ? { kind: "monat", monat: liste[0].monat } : { kind: "schnitt" };
   const [ansicht, setAnsicht] = useState<Ansicht>(start);
   const [details, setDetails] = useState(false);
@@ -57,8 +64,12 @@ export default function PersonalkostenCard({ monate, heute }: { monate: MonatKos
       const basis = prog.basis.map(monatLabel).reverse().join(", ");
       return {
         ...prog,
-        titel: `${monatLabel(prog.monat)} · Prognose`,
-        hinweis:
+        titel: `${monatLabel(prog.monat)} · ${prog.ausLohnabrechnung ? "laut Lohnabrechnung" : "Prognose"}`,
+        hinweis: prog.ausLohnabrechnung
+          ? `Exakt laut Lohnabrechnung ${monatLabel(prog.monat)} (inkl. Bonus): Auszahlungsbeträge je Person, Krankenkassen laut Beitragsnachweisen, ` +
+            `Lohnsteuer laut Lohnsteuer-Anmeldung (geht am 10. des Folgemonats ab). Dieselben Zahlen nutzen Gehaltskonto-Warnung, Steuerkasse und Liquiditätsvorschau.` +
+            (prog.bereitsGebucht > 0 ? ` Davon schon abgebucht: ${eur(prog.bereitsGebucht)}.` : "")
+          :
           `Voraussichtlich, ohne Einmalzahlungen (Bonus/Nachzahlungen): je Person der Median der Netto-Gehälter aus ${basis}, ` +
           `Krankenkassen und Lohnsteuer ebenso. Lohnsteuer für ${monatLabel(prog.monat)} geht erst am 10. des Folgemonats ab.` +
           (prog.bereitsGebucht > 0 ? ` Davon schon abgebucht: ${eur(prog.bereitsGebucht)}.` : ""),

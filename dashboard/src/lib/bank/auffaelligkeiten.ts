@@ -9,6 +9,8 @@
  * von selbst, sobald der Zustand wieder passt.
  */
 
+import { namePasst, type Lohnabrechnung } from "../lohn/datev";
+
 export type AuffTx = {
   id: string;
   account_iban: string | null;
@@ -62,6 +64,8 @@ export type AuffOptionen = {
   terminAenderungen?: TerminAenderung[];
   /** Bruttogehälter aus dem Mitarbeiterbereich (staff_salary_changes) — für Gehaltserhöhungen. */
   gehaelter?: GehaltVerlauf[];
+  /** Importierte Lohnabrechnungen: für ihren Monat gelten exakte Auszahlungen und Krankenkassen. */
+  lohnabrechnungen?: Lohnabrechnung[];
 };
 
 export type TerminAenderung = { person: string; fuer_monat: string; neues_datum: string };
@@ -206,7 +210,7 @@ function labelVon(t: AuffTx): string {
  * (gleiche Art, Betrag ±35 %, ±7 Tage), fällt weg. Überträge, Privat und Einmaliges zählen nicht.
  */
 export function prognoseKonto(txs: AuffTx[], iban: string, saldo: number, heute: string, tage = 35, geplantExtra: GeplanteZahlung[] = [],
-  extra: { terminAenderungen?: TerminAenderung[]; gehaelter?: GehaltVerlauf[] } = {}):
+  extra: { terminAenderungen?: TerminAenderung[]; gehaelter?: GehaltVerlauf[]; lohnabrechnungen?: Lohnabrechnung[] } = {}):
   { tage: PrognoseTag[]; ersterMinus: PrognoseTag | null; tiefster: PrognoseTag } | null {
   const eigene = txs.filter((t) => t.account_iban === iban && t.amount !== 0 && !(t.kategorie ?? "").startsWith("umbuchung") && t.kategorie !== "privat" && t.kategorie !== "info");
   const m0 = heute.slice(0, 7), m1 = plusMonat(m0, -1), m2 = plusMonat(m0, -2), m3 = plusMonat(m0, -3);
@@ -284,6 +288,22 @@ export function prognoseKonto(txs: AuffTx[], iban: string, saldo: number, heute:
   const ende = plusTage(heute, tage);
   const geplant: { datum: string; label: string; betrag: number }[] = [];
 
+  // Lohnabrechnung (exakt) je Lohnmonat: Auszahlung je Person, Krankenkassen-Summe am drittletzten Bankarbeitstag.
+  const abrVon = (lm: string) => (extra.lohnabrechnungen ?? []).find((a) => a.monat === lm) ?? null;
+  // Firmen (EGYM Wellpass GmbH …) laufen nicht über die Lohnabrechnung
+  const istPerson = (v: AuffTx) => v.kategorie === "aus_personal" && personVon(v) !== "" &&
+    !/\b(gmbh|ag|kg|mbh|ug|se|e\.?\s?v|ltd|inc|co)\b/i.test(v.counterparty_name ?? "");
+  const lohnPersonVon = (abr: Lohnabrechnung, p: string) => {
+    const t = abr.personen.filter((x) => namePasst(p, x.name));
+    return t.length === 1 ? t[0] : null;
+  };
+  const ausgetreten = (p: string, lm: string) => (extra.lohnabrechnungen ?? []).some((a) =>
+    a.monat < lm && a.personen.some((x) => x.austritt && x.austritt < `${lm}-01` && namePasst(p, x.name)));
+  const kkTag = (lm: string) => bankTagVomEnde(lm, 2);
+  const lohnBenutzt = new Map<string, Set<string>>(); // Lohnmonat → Namen
+  const benutze = (lm: string, name: string) => lohnBenutzt.set(lm, new Set([...(lohnBenutzt.get(lm) ?? []), name]));
+  const kkMonate = new Set<string>();
+
   for (const offset of [0, 1, 2]) {
     const ym = plusMonat(m0, offset);
     for (const v of vorlage) {
@@ -293,10 +313,25 @@ export function prognoseKonto(txs: AuffTx[], iban: string, saldo: number, heute:
       const roh = tag >= 22 ? bankTagVomEnde(ym, bankTageDanach(v.booking_date)) : datumIn(ym, tag);
       let datum = naechsterBankTag(roh);
       const p0 = personVon(v);
+      // Exakte Zahlen aus der Lohnabrechnung (falls für den Lohnmonat importiert)
+      let exakt: number | null = null;
+      if (istPerson(v)) {
+        const lm = zeitraum(datum);
+        const abr = abrVon(lm);
+        if (abr) {
+          const lp = lohnPersonVon(abr, p0);
+          if (!lp) continue; // nicht (mehr) in der Lohnabrechnung → keine Zahlung
+          benutze(lm, lp.name);
+          exakt = -lp.auszahlung;
+        } else if (ausgetreten(p0, lm)) continue; // laut Lohnabrechnung ausgetreten
+      } else if (v.kategorie === "aus_sozialversicherung" && v.amount < 0 && tag >= 22 && abrVon(datum.slice(0, 7))) {
+        kkMonate.add(datum.slice(0, 7)); // Beitragsnachweis-Summe statt Einzel-Lastschriften (unten)
+        continue;
+      }
       const verschoben = p0 ? (extra.terminAenderungen ?? []).find((a) => a.person === p0 && a.fuer_monat === datum.slice(0, 7)) : undefined;
       if (verschoben) {
         // Einmalig anderer Termin (z. B. Dezember-Gehalt schon im Dezember). Schon bezahlt → steckt im Kontostand.
-        const betrag = nettoAngepasst(v, datum);
+        const betrag = exakt ?? nettoAngepasst(v, datum);
         const bezahlt = verschoben.neues_datum < heute || eigene.some((c) => personVon(c) === p0 && c.booking_date >= plusTage(verschoben.neues_datum, -10) &&
           c.booking_date <= heute && (/GEHALT/i.test(c.purpose ?? "") || Math.abs(c.amount - betrag) <= Math.abs(betrag) * 0.35));
         if (!bezahlt && verschoben.neues_datum <= ende) geplant.push({ datum: verschoben.neues_datum, label: labelVon(v), betrag });
@@ -316,12 +351,35 @@ export function prognoseKonto(txs: AuffTx[], iban: string, saldo: number, heute:
         }
       }
       if (datum < heute || datum > ende) continue;
-      geplant.push({ datum, label: labelVon(v), betrag: nettoAngepasst(v, datum) });
+      geplant.push({ datum, label: labelVon(v), betrag: exakt ?? nettoAngepasst(v, datum) });
+    }
+  }
+  // Lohnabrechnung: Krankenkassen-Summe am drittletzten Bankarbeitstag (abzgl. schon abgebuchter Beiträge
+  // dieses Termins) und Personen ohne Vorlage (neu, Minijob) am selben Tag — außer schon überwiesen.
+  for (const abr of extra.lohnabrechnungen ?? []) {
+    const lm = abr.monat;
+    const tagKk = kkTag(lm);
+    if (tagKk > ende || (tagKk < heute && tageZwischen(tagKk, heute) > 3)) continue;
+    const datumKk = tagKk < heute ? naechsterBankTag(plusTage(heute, 1)) : tagKk;
+    if (kkMonate.has(lm) || lm >= m0) {
+      const schon = eigene.filter((c) => c.kategorie === "aus_sozialversicherung" && c.amount < 0 && c.booking_date.startsWith(lm) && Number(c.booking_date.slice(8, 10)) >= 22)
+        .reduce((a, c) => a - c.amount, 0);
+      const rest = Math.round((abr.kk_summe - schon) * 100) / 100;
+      if (rest > 0) geplant.push({ datum: datumKk, label: "Krankenkassen", betrag: -rest });
+    }
+    for (const lp of abr.personen) {
+      if (lohnBenutzt.get(lm)?.has(lp.name)) continue;
+      const bezahlt = eigene.some((c) => c.kategorie === "aus_personal" && namePasst(personVon(c) || "-", lp.name) &&
+        c.booking_date >= `${lm}-15` && c.booking_date <= heute);
+      if (!bezahlt) geplant.push({ datum: datumKk, label: "Löhne/Personal", betrag: -lp.auszahlung });
     }
   }
   // Geplante Einzelzahlungen (Liquiditätsvorschau): vergangene Tage stecken schon im Kontostand.
   for (const z of geplantExtra) {
     if (z.datum < heute || z.datum > ende) continue;
+    // Bonus/Nachberechnung eines Monats mit Lohnabrechnung steckt dort schon drin (Anfang des Monats = Vormonat)
+    const lm = Number(z.datum.slice(8, 10)) <= 15 ? plusMonat(z.datum.slice(0, 7), -1) : z.datum.slice(0, 7);
+    if (abrVon(lm)) continue;
     geplant.push({ datum: naechsterBankTag(z.datum), label: z.label, betrag: z.betrag });
   }
 
@@ -458,7 +516,7 @@ export function pruefeKonten(txs: AuffTx[], o: AuffOptionen): Auffaelligkeit[] {
   // und den ungefähren Tag nennen, an dem es ins Minus rutscht.
   const targo = o.salden.find((s) => s.iban.startsWith("DE") && s.iban.slice(4, 12) === TARGO_BLZ);
   if (targo) {
-    const p = prognoseKonto(sortiert, targo.iban, targo.saldo, o.heute, 35, o.geplantGehaltskonto ?? [], { terminAenderungen: o.terminAenderungen, gehaelter: o.gehaelter });
+    const p = prognoseKonto(sortiert, targo.iban, targo.saldo, o.heute, 35, o.geplantGehaltskonto ?? [], { terminAenderungen: o.terminAenderungen, gehaelter: o.gehaelter, lohnabrechnungen: o.lohnabrechnungen });
     const tage = p?.ersterMinus ? tageZwischen(o.heute, p.ersterMinus.datum) : 99;
     // Nur warnen, wenn das Minus in den nächsten 14 Tagen droht — sonst stünde fast immer schon die
     // nächste Lohnrunde in der Vorschau (es wird üblicherweise erst kurz vorher umgebucht).
@@ -473,7 +531,7 @@ export function pruefeKonten(txs: AuffTx[], o: AuffOptionen): Auffaelligkeit[] {
       out.push({
         schluessel: null, regel: "gehaltskonto_knapp", stufe: tage <= 5 ? "rot" : "gelb",
         titel: `Gehaltskonto voraussichtlich ab ${datumKurz(p.ersterMinus.datum)} im Minus${tage <= 0 ? " (heute)" : tage === 1 ? " (morgen)" : ` (in ${tage} Tagen)`}`,
-        text: `Spätestens bis ${bis < o.heute ? "heute" : datumKurz(bis)} rund ${eur0(-p.ersterMinus.saldo)} aufs Gehaltskonto umbuchen. Heute sind ${eur0(targo.saldo)} drauf, am ${datumKurz(p.ersterMinus.datum)} kommen voraussichtlich ${grosse || "weitere Abbuchungen"}.${amTiefsten} (Termine und Beträge aus den regelmäßigen Abbuchungen der letzten Monate${(o.geplantGehaltskonto ?? []).some((z) => z.datum >= o.heute) ? " plus geplante Zahlungen aus der Liquiditätsvorschau (Bonus …)" : ""}; künftige Umbuchungen sind nicht eingerechnet.)`,
+        text: `Spätestens bis ${bis < o.heute ? "heute" : datumKurz(bis)} rund ${eur0(-p.ersterMinus.saldo)} aufs Gehaltskonto umbuchen. Heute sind ${eur0(targo.saldo)} drauf, am ${datumKurz(p.ersterMinus.datum)} kommen voraussichtlich ${grosse || "weitere Abbuchungen"}.${amTiefsten} (${(o.lohnabrechnungen ?? []).some((a) => a.monat >= o.heute.slice(0, 7)) ? `Löhne und Krankenkassen für ${(o.lohnabrechnungen ?? []).filter((a) => a.monat >= o.heute.slice(0, 7)).map((a) => `${a.monat.slice(5, 7)}/${a.monat.slice(0, 4)}`).join(", ")} exakt laut Lohnabrechnung, sonst aus` : "Termine und Beträge aus"} den regelmäßigen Abbuchungen der letzten Monate${(o.geplantGehaltskonto ?? []).some((z) => z.datum >= o.heute) ? " plus geplante Zahlungen aus der Liquiditätsvorschau" : ""}; künftige Umbuchungen sind nicht eingerechnet.)`,
         datum: p.ersterMinus.datum, konto: targo.iban, betrag: targo.saldo,
         termine: p.tage.filter((t) => Math.abs(t.summe) >= 300).slice(0, 10),
       });

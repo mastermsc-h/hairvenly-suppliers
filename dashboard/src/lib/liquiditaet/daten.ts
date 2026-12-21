@@ -36,6 +36,7 @@ import {
   ratenplan,
 } from "./rechnung";
 import { debtBucket } from "@/lib/order-debt";
+import { ladeLohnabrechnungen } from "@/lib/lohn/laden";
 import type { OrderStatus } from "@/lib/types";
 import { SALON_KONTO, SALON_NICHT_GEMELDET, eustZeitraum, ladeUstMonate } from "@/lib/steuer/ust-monate";
 
@@ -490,7 +491,10 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
   const kgPreis = mitPreis.reduce((s, h) => s + Number(h.weight_kg ?? 0), 0);
   const leadWochen = Number(lieferant?.default_lead_weeks ?? 6);
 
+  // Exakte Personalkosten importierter Lohnabrechnungen (nur Summen) — ersetzen geplante Bonus-Posten
+  const lohnabrechnungen = (await ladeLohnabrechnungen(sb, heute.slice(0, 7))).map((a) => ({ monat: a.monat, netto_summe: a.netto_summe, kk_summe: a.kk_summe }));
   return {
+    lohnabrechnungen,
     heute,
     startSaldo,
     saldoStand,

@@ -8,6 +8,7 @@ import type {
 import MembersClient from "./members-client";
 import PersonalkostenCard from "./personalkosten-card";
 import { berechnePersonalkosten, type PersonalTx } from "@/lib/staff/personalkosten";
+import { ladeLohnabrechnungen } from "@/lib/lohn/laden";
 
 export const dynamic = "force-dynamic";
 const STAFF_FEATURE = "staff" as FeatureKey;
@@ -63,6 +64,8 @@ export default async function StaffMembersPage() {
     if (page.length < 1000) break;
   }
   const personalkosten = berechnePersonalkosten(personalTx, (data ?? []) as StaffMember[]);
+  const lohnabrechnung = (await ladeLohnabrechnungen(svc, today.slice(0, 7))).find((a) => a.monat === today.slice(0, 7)) ?? null;
+  const mitglieder = ((data ?? []) as StaffMember[]).map((m) => ({ name: m.name, team: m.team, active: m.active }));
 
   return (
     <div className="p-4 md:p-6">
@@ -73,7 +76,7 @@ export default async function StaffMembersPage() {
         </p>
       </div>
       <div className="mb-6">
-        <PersonalkostenCard monate={personalkosten} heute={today} />
+        <PersonalkostenCard monate={personalkosten} heute={today} lohnabrechnung={lohnabrechnung} mitglieder={mitglieder} />
       </div>
       <MembersClient
         members={(data ?? []) as StaffMember[]}

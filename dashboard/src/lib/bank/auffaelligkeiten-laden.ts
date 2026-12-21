@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { ladeLohnabrechnungen } from "@/lib/lohn/laden";
 import { geplanteFuersGehaltskonto, pruefeKonten, type Auffaelligkeit, type AuffTx } from "./auffaelligkeiten";
 
 /**
@@ -26,7 +27,7 @@ export async function ladeBankAuffaelligkeiten(sb: SupabaseClient): Promise<{ of
     if (!data || data.length < 1000) break;
   }
 
-  const [{ data: salden }, { data: state }, { data: quitt }, { data: liq }, { data: verschoben }, { data: staff }, { data: gehalt }] = await Promise.all([
+  const [{ data: salden }, { data: state }, { data: quitt }, { data: liq }, { data: verschoben }, { data: staff }, { data: gehalt }, lohnabrechnungen] = await Promise.all([
     sb.from("bank_salden").select("account_iban, saldo"),
     sb.from("bank_sync_state").select("last_success_at").eq("id", 1).maybeSingle(),
     sb.from("zahlungs_warnungen_quittiert").select("schluessel").like("schluessel", "bank_%"),
@@ -34,6 +35,7 @@ export async function ladeBankAuffaelligkeiten(sb: SupabaseClient): Promise<{ of
     sb.from("gehalt_termin_aenderungen").select("person, fuer_monat, neues_datum"),
     sb.from("staff_members").select("id, name").eq("active", true),
     sb.from("staff_salary_changes").select("staff_id, effective_date, amount"),
+    ladeLohnabrechnungen(sb, ab.slice(0, 7)),
   ]);
   // Fehlende Tabellen/Fehler → einfach ohne (Vorschau rechnet dann wie bisher)
   const gehaelter = (staff ?? []).map((m) => ({
@@ -49,6 +51,7 @@ export async function ladeBankAuffaelligkeiten(sb: SupabaseClient): Promise<{ of
     letzterAbruf: (state?.last_success_at as string) ?? null,
     terminAenderungen: (verschoben ?? []).map((a) => ({ person: String(a.person).toLowerCase().trim(), fuer_monat: String(a.fuer_monat), neues_datum: String(a.neues_datum).slice(0, 10) })),
     gehaelter,
+    lohnabrechnungen,
     geplantGehaltskonto: geplanteFuersGehaltskonto((liq?.daten as { geplanteZahlungen?: [] } | null)?.geplanteZahlungen),
     salden: (salden ?? []).map((s) => ({ iban: String(s.account_iban), saldo: Number(s.saldo) })),
   });

@@ -56,6 +56,10 @@ export function tageZwischen(a: string, b: string): number {
   return Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000);
 }
 const monatVon = (iso: string) => iso.slice(0, 7);
+function vorMonat(m: string): string {
+  const [y, mo] = m.split("-").map(Number);
+  return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, "0")}`;
+}
 function naechsterMonat(m: string): string {
   const [y, mo] = m.split("-").map(Number);
   return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, "0")}`;
@@ -650,6 +654,8 @@ export interface TerminStand {
 
 export interface LiqRohdaten {
   heute: string;
+  /** Importierte Lohnabrechnungen (Summen) ab dem laufenden Monat — exakte Personalkosten statt geplanter Bonus-Posten. */
+  lohnabrechnungen?: Array<{ monat: string; netto_summe: number; kk_summe: number }>;
   /** Saldo der Geschäftskonten (ohne Targobank-Gehaltskonto) zum Stand `saldoStand`. */
   startSaldo: number;
   saldoStand: string;
@@ -1407,9 +1413,55 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
     });
   }
 
+  // 0b2) Lohnabrechnung importiert → Personalkosten des Monats exakt: Mehrbetrag gegenüber dem Ø im Basiszeitraum
+  //      (Überträge aufs Gehaltskonto) am Krankenkassen-Termin. Geplante Bonus-/Lohn-Posten dieses Monats entfallen.
+  const lohnMonate = new Set<string>();
+  const PERSONAL_PLAN = /(bonus|pr(ä|ae)mie|lohn|l(ö|oe)hne|gehalt|krankenkass|sozialvers|personal|mitarbeiter|weihnachtsgeld|urlaubsgeld)/i;
+  if (!e.ausgeblendeteKategorien.includes("umbuchung_gehalt")) {
+    const uebertrag = -(roh.basis.laufend.find((x) => x.kategorie === "umbuchung_gehalt")?.summe ?? 0);
+    const einmaligPersonal = (e.einmaligeKosten ?? []).filter((k) => roh.basis.monate.includes(k.monat) && PERSONAL_PLAN.test(k.notiz ?? ""))
+      .reduce((s, k) => s + Math.max(0, k.betrag), 0);
+    for (const a of roh.lohnabrechnungen ?? []) {
+      lohnMonate.add(a.monat);
+      // drittletzter Bankarbeitstag (Krankenkassen-Lastschrift, Löhne um den Termin)
+      let d = plusTage(`${naechsterMonat(a.monat)}-01`, -1);
+      for (let n = 0; ; d = plusTage(d, -1)) {
+        const wt = new Date(d + "T12:00:00Z").getUTCDay();
+        if (wt !== 0 && wt !== 6 && !d.endsWith("-12-25") && !d.endsWith("-12-26")) { if (n === 2) break; n++; }
+      }
+      if (d < start || d > ende || uebertrag <= 0) continue;
+      const tageImMonat = Number(plusTage(`${naechsterMonat(a.monat)}-01`, -1).slice(8, 10));
+      // Gehaltsänderungen (Erhöhung/Kündigung) dieses Monats rechnet die Vorschau schon extra → zum Üblichen dazu
+      const mEnde = plusTage(`${naechsterMonat(a.monat)}-01`, -1);
+      const korrMonat = [...personalKorrektur(roh, e, `${a.monat}-01`, mEnde).proTag.values()].reduce((s2, x) => s2 + x, 0);
+      const ueblich = r2(((uebertrag - einmaligPersonal) / Math.max(1, roh.basis.tage)) * tageImMonat - korrMonat);
+      const exakt = r2(a.netto_summe + a.kk_summe);
+      const mehr = r2(exakt - ueblich);
+      if (Math.abs(mehr) < 1) continue;
+      ereignisse.push({
+        datum: d, betrag: -mehr, art: "einzel",
+        label: `Lohnabrechnung ${a.monat.slice(5, 7)}/${a.monat.slice(0, 4)}: ${mehr > 0 ? "mehr" : "weniger"} als üblich`,
+        rechnung: [
+          { text: `Löhne netto laut Lohnabrechnung`, betrag: a.netto_summe },
+          { text: `Krankenkassen laut Beitragsnachweisen`, betrag: a.kk_summe },
+          { text: `üblicher Monat (Ø Überträge aufs Gehaltskonto${einmaligPersonal ? ", ohne Einmaliges" : ""}${Math.abs(korrMonat) >= 1 ? ", mit Gehaltsänderungen" : ""}) — steckt schon in den laufenden Abgängen`, betrag: -ueblich },
+        ],
+      });
+    }
+  }
+
   // 0c) Geplante Einzelzahlungen (Annahmen): eigener Posten am Tag; Vergangenheit steckt schon im Kontostand
   for (const [einzelIndex, z] of (e.geplanteZahlungen ?? []).entries()) {
     if (!z || !/^\d{4}-\d{2}-\d{2}$/.test(z.datum) || !(Number(z.betrag) > 0)) continue;
+    // Bonus/Lohn-Posten eines Monats mit Lohnabrechnung (Anfang des Monats = Vormonat) stecken dort schon drin;
+    // die Lohnsteuer kommt exakt aus dem Steuer-Ledger (Soll laut Lohnsteuer-Anmeldung).
+    {
+      const lm = Number(z.datum.slice(8, 10)) <= 15 ? vorMonat(z.datum.slice(0, 7)) : z.datum.slice(0, 7);
+      if (lohnMonate.has(lm) && PERSONAL_PLAN.test(z.notiz ?? "")) {
+        hinweise.push(`Geplante Zahlung „${z.notiz}“ ist durch die Lohnabrechnung ${lm.slice(5, 7)}/${lm.slice(0, 4)} ersetzt (exakte Zahlen) — kann entfernt werden.`);
+        continue;
+      }
+    }
     if (z.datum < start) {
       hinweise.push(`Geplante Zahlung „${z.notiz || "ohne Notiz"}“ am ${deKurz(z.datum)} liegt vor dem Vorschau-Start — zählt nicht mehr (steckt schon im Kontostand). Bitte entfernen, falls erledigt.`);
       continue;
