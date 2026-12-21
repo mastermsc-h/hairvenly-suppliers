@@ -56,7 +56,29 @@ export type AuffOptionen = {
   letzterAbruf: string | null; // ISO
   salden: { iban: string; saldo: number }[];
   fensterTage?: number; // Umsätze der letzten n Tage prüfen (Standard 14)
+  /** Geplante Einzelzahlungen fürs Gehaltskonto (aus der Liquiditätsvorschau): betrag < 0 = Abgang. */
+  geplantGehaltskonto?: GeplanteZahlung[];
 };
+
+export type GeplanteZahlung = { datum: string; betrag: number; label: string };
+
+/** Planposten der Liquiditätsvorschau, die übers Gehaltskonto laufen (Bonus, Löhne, Krankenkassen) —
+ *  Steuern (Lohnsteuer …) gehen vom Sparkassen-Konto ab und zählen nicht. */
+export function geplanteFuersGehaltskonto(
+  liste: Array<{ datum?: string; betrag?: number; notiz?: string; einnahme?: boolean }> | null | undefined,
+): GeplanteZahlung[] {
+  const out: GeplanteZahlung[] = [];
+  for (const z of liste ?? []) {
+    const notiz = String(z.notiz ?? "");
+    const betrag = Number(z.betrag);
+    if (!z.datum || !/^\d{4}-\d{2}-\d{2}$/.test(z.datum) || !Number.isFinite(betrag) || betrag === 0) continue;
+    if (!/(bonus|pr(ä|ae)mie|lohn|l(ö|oe)hne|gehalt|krankenkass|sozialvers|personal|mitarbeiter|weihnachtsgeld|urlaubsgeld)/i.test(notiz)) continue;
+    if (/(steuer|finanzamt)/i.test(notiz)) continue;
+    const label = "Geplant: " + notiz.replace(/\s*\([^)]*\)\s*/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+    out.push({ datum: z.datum, betrag: z.einnahme ? Math.abs(betrag) : -Math.abs(betrag), label });
+  }
+  return out;
+}
 
 const TAG_MS = 86_400_000;
 const tageZwischen = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / TAG_MS);
@@ -146,6 +168,18 @@ function gruppeVon(t: AuffTx): string {
   const generisch = !n || /(berweisung|echtzeit|lastschrift|gutschrift|dauerauftrag)/.test(n);
   return `${t.kategorie ?? "?"}|${generisch ? "" : n}|${t.amount < 0 ? "-" : "+"}`;
 }
+/** Person bei Lohnüberweisungen (Empfängername oder „TBOL VORNAME NACHNAME …“ im Zweck). */
+function personVon(t: AuffTx): string {
+  if (t.kategorie !== "aus_personal") return "";
+  const n = normName(t.counterparty_name);
+  if (n && !/(berweisung|echtzeit|lastschrift|gutschrift|dauerauftrag)/.test(n)) return n;
+  const m = /TBOL\s+([A-ZÄÖÜ-]+(?:\s+[A-ZÄÖÜ-]+)?)/.exec((t.purpose ?? "").toUpperCase());
+  return m ? m[1].toLowerCase() : "";
+}
+/** Feinere Art als gruppeVon: zusätzlich Person und Monatshälfte (Anfang/Ende) — für den Betragsvergleich. */
+const feinVon = (t: AuffTx) => `${gruppeVon(t)}|${personVon(t)}|${Number(t.booking_date.slice(8, 10)) >= 22 ? "E" : "A"}`;
+const RE_EINMALIG = /BONUS|PR(Ä|AE)MIE|WEIHNACHTSGELD|URLAUBSGELD|ABFINDUNG|NACHZAHLUNG|NACHBERECHNUNG|KORREKTUR/i;
+
 function labelVon(t: AuffTx): string {
   if (t.kategorie === "aus_personal") return "Löhne/Personal";
   if (t.kategorie === "aus_sozialversicherung") return t.amount < 0 ? "Krankenkassen" : "Erstattung Krankenkasse";
@@ -161,13 +195,44 @@ function labelVon(t: AuffTx): string {
  * auf denselben Tag im Monat gelegt (Wochenende → Montag). Was diesen Monat schon gebucht ist
  * (gleiche Art, Betrag ±35 %, ±7 Tage), fällt weg. Überträge, Privat und Einmaliges zählen nicht.
  */
-export function prognoseKonto(txs: AuffTx[], iban: string, saldo: number, heute: string, tage = 35):
+export function prognoseKonto(txs: AuffTx[], iban: string, saldo: number, heute: string, tage = 35, geplantExtra: GeplanteZahlung[] = []):
   { tage: PrognoseTag[]; ersterMinus: PrognoseTag | null; tiefster: PrognoseTag } | null {
   const eigene = txs.filter((t) => t.account_iban === iban && t.amount !== 0 && !(t.kategorie ?? "").startsWith("umbuchung") && t.kategorie !== "privat" && t.kategorie !== "info");
-  const m0 = heute.slice(0, 7), m1 = plusMonat(m0, -1), m2 = plusMonat(m0, -2);
+  const m0 = heute.slice(0, 7), m1 = plusMonat(m0, -1), m2 = plusMonat(m0, -2), m3 = plusMonat(m0, -3);
   const davor = new Set(eigene.filter((t) => t.booking_date.startsWith(m2)).map(gruppeVon));
-  const vorlage = eigene.filter((t) => t.booking_date.startsWith(m1) && davor.has(gruppeVon(t)));
-  if (!vorlage.length) return null;
+  const roh1 = eigene.filter((t) => t.booking_date.startsWith(m1) && davor.has(gruppeVon(t)));
+
+  // Vorlage je feiner Art gegen die Monate davor prüfen: liegt die Summe mehr als 35 % ÜBER dem üblichen
+  // Wert (Bonus im Gehalt, Krankenkassen-Nachberechnung …), gilt der übliche Wert (Buchungen anteilig
+  // gekürzt, Termine bleiben). Weniger als üblich bleibt stehen (z. B. Stunden reduziert).
+  // Einmaliges ohne Vorgeschichte (Bonus als eigene Überweisung) fällt ganz raus.
+  const summeJeMonat = (fein: string, ym: string) => {
+    const xs = eigene.filter((t) => t.booking_date.startsWith(ym) && feinVon(t) === fein);
+    return xs.length ? xs.reduce((a, t) => a + t.amount, 0) : null;
+  };
+  const personMitVorgeschichte = new Set(
+    eigene.filter((t) => (t.booking_date.startsWith(m2) || t.booking_date.startsWith(m3)) && personVon(t)).map((t) => `${gruppeVon(t)}|${personVon(t)}`),
+  );
+  const jeFein = new Map<string, AuffTx[]>();
+  for (const t of roh1) jeFein.set(feinVon(t), [...(jeFein.get(feinVon(t)) ?? []), t]);
+  const vorlage: AuffTx[] = [];
+  for (const [fein, xs] of jeFein) {
+    const haupt = xs.reduce((m, t) => (Math.abs(t.amount) > Math.abs(m.amount) ? t : m), xs[0]);
+    const summe = xs.reduce((a, t) => a + t.amount, 0);
+    const hist = [m2, m3].map((ym) => summeJeMonat(fein, ym)).filter((x): x is number => x !== null);
+    let faktor = 1;
+    if (hist.length) {
+      const ueblich = median(hist);
+      if (Math.sign(ueblich) === Math.sign(summe) && Math.abs(summe) > Math.abs(ueblich) * 1.35) faktor = ueblich / summe;
+    } else {
+      const person = personVon(haupt);
+      const einmalig = xs.some((t) => RE_EINMALIG.test(t.purpose ?? "")) ||
+        (person !== "" && personMitVorgeschichte.has(`${gruppeVon(haupt)}|${person}`));
+      if (einmalig) continue;
+    }
+    for (const t of xs) vorlage.push(faktor === 1 ? t : { ...t, amount: Math.round(t.amount * faktor * 100) / 100 });
+  }
+  if (!vorlage.length && !geplantExtra.length) return null;
   const diesen = eigene.filter((t) => t.booking_date.startsWith(m0) && t.booking_date <= heute);
   const verbraucht = new Set<string>();
   const ende = plusTage(heute, tage);
@@ -182,10 +247,10 @@ export function prognoseKonto(txs: AuffTx[], iban: string, saldo: number, heute:
       const roh = tag >= 22 ? bankTagVomEnde(ym, bankTageDanach(v.booking_date)) : datumIn(ym, tag);
       let datum = naechsterBankTag(roh);
       if (offset === 0) {
-        const g = gruppeVon(v);
+        const g = gruppeVon(v), p = personVon(v);
         const treffer = diesen.find(
-          (c) => !verbraucht.has(c.id) && gruppeVon(c) === g &&
-            Math.abs(c.amount - v.amount) <= Math.abs(v.amount) * 0.35 &&
+          (c) => !verbraucht.has(c.id) && gruppeVon(c) === g && (!p || personVon(c) === p) &&
+            (p !== "" || Math.abs(c.amount - v.amount) <= Math.abs(v.amount) * 0.35) &&
             Math.abs(Number(c.booking_date.slice(8, 10)) - tag) <= 7,
         );
         if (treffer) { verbraucht.add(treffer.id); continue; }
@@ -197,6 +262,11 @@ export function prognoseKonto(txs: AuffTx[], iban: string, saldo: number, heute:
       if (datum < heute || datum > ende) continue;
       geplant.push({ datum, label: labelVon(v), betrag: v.amount });
     }
+  }
+  // Geplante Einzelzahlungen (Liquiditätsvorschau): vergangene Tage stecken schon im Kontostand.
+  for (const z of geplantExtra) {
+    if (z.datum < heute || z.datum > ende) continue;
+    geplant.push({ datum: naechsterBankTag(z.datum), label: z.label, betrag: z.betrag });
   }
 
   const proTag = new Map<string, Map<string, number>>();
@@ -332,7 +402,7 @@ export function pruefeKonten(txs: AuffTx[], o: AuffOptionen): Auffaelligkeit[] {
   // und den ungefähren Tag nennen, an dem es ins Minus rutscht.
   const targo = o.salden.find((s) => s.iban.startsWith("DE") && s.iban.slice(4, 12) === TARGO_BLZ);
   if (targo) {
-    const p = prognoseKonto(sortiert, targo.iban, targo.saldo, o.heute);
+    const p = prognoseKonto(sortiert, targo.iban, targo.saldo, o.heute, 35, o.geplantGehaltskonto ?? []);
     const tage = p?.ersterMinus ? tageZwischen(o.heute, p.ersterMinus.datum) : 99;
     // Nur warnen, wenn das Minus in den nächsten 14 Tagen droht — sonst stünde fast immer schon die
     // nächste Lohnrunde in der Vorschau (es wird üblicherweise erst kurz vorher umgebucht).
@@ -347,7 +417,7 @@ export function pruefeKonten(txs: AuffTx[], o: AuffOptionen): Auffaelligkeit[] {
       out.push({
         schluessel: null, regel: "gehaltskonto_knapp", stufe: tage <= 5 ? "rot" : "gelb",
         titel: `Gehaltskonto voraussichtlich ab ${datumKurz(p.ersterMinus.datum)} im Minus${tage <= 0 ? " (heute)" : tage === 1 ? " (morgen)" : ` (in ${tage} Tagen)`}`,
-        text: `Spätestens bis ${bis < o.heute ? "heute" : datumKurz(bis)} rund ${eur0(-p.ersterMinus.saldo)} aufs Gehaltskonto umbuchen. Heute sind ${eur0(targo.saldo)} drauf, am ${datumKurz(p.ersterMinus.datum)} kommen voraussichtlich ${grosse || "weitere Abbuchungen"}.${amTiefsten} (Termine und Beträge aus den regelmäßigen Abbuchungen der letzten Monate; künftige Umbuchungen sind nicht eingerechnet.)`,
+        text: `Spätestens bis ${bis < o.heute ? "heute" : datumKurz(bis)} rund ${eur0(-p.ersterMinus.saldo)} aufs Gehaltskonto umbuchen. Heute sind ${eur0(targo.saldo)} drauf, am ${datumKurz(p.ersterMinus.datum)} kommen voraussichtlich ${grosse || "weitere Abbuchungen"}.${amTiefsten} (Termine und Beträge aus den regelmäßigen Abbuchungen der letzten Monate${(o.geplantGehaltskonto ?? []).some((z) => z.datum >= o.heute) ? " plus geplante Zahlungen aus der Liquiditätsvorschau (Bonus …)" : ""}; künftige Umbuchungen sind nicht eingerechnet.)`,
         datum: p.ersterMinus.datum, konto: targo.iban, betrag: targo.saldo,
         termine: p.tage.filter((t) => Math.abs(t.summe) >= 300).slice(0, 10),
       });

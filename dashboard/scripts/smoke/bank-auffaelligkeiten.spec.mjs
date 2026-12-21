@@ -118,6 +118,45 @@ check("Konto im Minus → rot", regeln([], opts({ salden: [{ iban: SPK, saldo: -
   check("Bankarbeitstage: Karfreitag/Ostermontag 2027 frei", [A.istBankTag("2027-03-26"), A.istBankTag("2027-03-29"), A.istBankTag("2027-03-30")], [false, false, true]);
 }
 {
+  // Bonus-Monate dürfen nicht als „normaler Monat“ wiederkehren (echter Fall Dez. 2026: Mehmet Nov.-Gehalt
+  // 8.048 statt 3.016, Bonus-Überweisungen 28.12., Krankenkassen-Nachberechnung BARMER/AOK im Dezember).
+  const p = (d, a, name, zusatz = "GEHALT") => tx(d, a, null, `ECHTZEITÜBERWEISUNG INLAND  TBOL ${name} ${zusatz}`, "aus_personal", TARGO);
+  const kk = (d, a, n = "BARMER Ersatzkasse") => tx(d, a, n, "Beitraege", "aus_sozialversicherung", TARGO);
+  const basis = [
+    p("2026-10-02", -3015.71, "MEHMET CAKMAK"), p("2026-11-02", -3015.71, "MEHMET CAKMAK"), p("2026-12-01", -8048.21, "MEHMET CAKMAK"),
+    p("2026-10-29", -1512.81, "NERMIN KAPSIZLAR"), p("2026-11-26", -1512.81, "NERMIN KAPSIZLAR"), p("2026-12-29", -1052.26, "NERMIN KAPSIZLAR"),
+    p("2026-12-28", -5000, "MEHMET CAKMAK", "JAHRESBONUS"), p("2026-12-28", -5000, "MUSTAFA CAN", "WEIHNACHTSBONUS"),
+    p("2026-10-02", -1778.3, "MUSTAFA CAN"), p("2026-11-02", -1778.3, "MUSTAFA CAN"), p("2026-12-02", -1778.3, "MUSTAFA CAN"),
+    p("2026-12-29", -568.68, "SEDRA AHMAD"), // neue Mitarbeiterin: zählt weiter
+    kk("2026-10-06", -773.63), kk("2026-11-06", -773.63), kk("2026-12-07", -4344.0),
+  ];
+  const v = A.prognoseKonto(basis, TARGO, 0, "2027-01-15", 35);
+  const posten = (lab) => v.tage.flatMap((t) => t.posten.filter((x) => x.label === lab).map((x) => [t.datum, x.betrag]));
+  const lohnFeb = v.tage.filter((t) => t.datum.startsWith("2027-02")).flatMap((t) => t.posten).filter((x) => x.label === "Löhne/Personal").reduce((a, x) => a + x.betrag, 0);
+  check("Bonus im Gehalt → übliches Gehalt (Mehmet 3.016 am Mo 01.02., Mustafa 1.778 am 02.02.)", posten("Löhne/Personal").filter(([d]) => d.startsWith("2027-02")), [["2027-02-01", -3015.71], ["2027-02-02", -1778.3]]);
+  check("Bonus-Überweisungen + weniger Stunden (Nermin) + Neue (Sedra) Ende Jan.", posten("Löhne/Personal").filter(([d]) => d.startsWith("2027-01")).map(([, b]) => b), [-1620.94]);
+  check("Krankenkassen-Nachberechnung → üblicher Beitrag (Feb.)", posten("Krankenkassen").map(([, b]) => b), [-773.63]);
+  check("Löhne Feb. ohne Bonus", Math.round(lohnFeb), -4794);
+  // Geplante Zahlungen aus der Liquiditätsvorschau: nur Gehaltskonto-Posten, keine Steuern
+  const plan = A.geplanteFuersGehaltskonto([
+    { datum: "2026-12-28", betrag: 10000, notiz: "Bonus Dez. Manager: netto 2 × ~5.000 € (am 28.12. überwiesen)" },
+    { datum: "2027-01-10", betrag: 8900, notiz: "Bonus Dez. Manager: Krankenkassen-Nachberechnung" },
+    { datum: "2027-01-11", betrag: 5500, notiz: "Bonus Dez. Manager: zusätzliche Lohnsteuer" },
+    { datum: "2027-01-20", betrag: 4000, notiz: "Neuer Laptop" },
+    { datum: "kaputt", betrag: 1, notiz: "Bonus" },
+  ]);
+  check("Plan: Bonus + Krankenkasse ja, Lohnsteuer/Laptop nein", plan.map((z) => [z.datum, z.betrag]), [["2026-12-28", -10000], ["2027-01-10", -8900]]);
+  check("Plan: Label ohne Klammer-Notiz", plan[0].label, "Geplant: Bonus Dez. Manager: netto 2 × ~5.000 €");
+  const hist = [kk("2026-10-28", -20000, "AOK"), kk("2026-11-26", -21000, "AOK")];
+  const ohne = A.prognoseKonto(hist, TARGO, 8000, "2026-12-21");
+  const mit = A.prognoseKonto(hist, TARGO, 8000, "2026-12-21", 35, plan);
+  check("Plan: Bonus am 28.12. → Minus einen Tag früher", [ohne.ersterMinus?.datum, mit.ersterMinus?.datum], ["2026-12-29", "2026-12-28"]);
+  check("Plan: 10.01. (So) → Mo 11.01.", mit.tage.some((t) => t.datum === "2027-01-11" && t.posten.some((x) => x.betrag === -8900)), true);
+  check("Plan: vergangener Termin zählt nicht (steckt im Kontostand)", A.prognoseKonto(hist, TARGO, 15000, "2026-12-29", 35, plan).tage.some((t) => t.posten.some((x) => x.betrag === -10000)), false);
+  const w = A.pruefeKonten(hist, opts({ heute: "2026-12-21", salden: [{ iban: TARGO, saldo: 15000 }], geplantGehaltskonto: plan })).find((x) => x.regel === "gehaltskonto_knapp");
+  check("Warnung nennt Liquiditätsvorschau", w?.text.includes("Liquiditätsvorschau"), true);
+}
+{
   const shop = (d) => tx(d, 9000, "SHOPIFY", "SHOPIFY", "ein_shop");
   const reihe = ["2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24"].map(shop);
   check("Shop-Auszahlungen seit 8 Tagen aus → rot", A.pruefeKonten(reihe, opts()).map((w) => `${w.regel}:${w.stufe}`), ["shopify_fehlt:rot"]);

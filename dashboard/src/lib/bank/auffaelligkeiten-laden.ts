@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { pruefeKonten, type Auffaelligkeit, type AuffTx } from "./auffaelligkeiten";
+import { geplanteFuersGehaltskonto, pruefeKonten, type Auffaelligkeit, type AuffTx } from "./auffaelligkeiten";
 
 /**
  * Lädt Umsätze der letzten ~13 Monate (für Vergleichswerte je Empfänger), Kontostände und den
@@ -26,10 +26,11 @@ export async function ladeBankAuffaelligkeiten(sb: SupabaseClient): Promise<{ of
     if (!data || data.length < 1000) break;
   }
 
-  const [{ data: salden }, { data: state }, { data: quitt }] = await Promise.all([
+  const [{ data: salden }, { data: state }, { data: quitt }, { data: liq }] = await Promise.all([
     sb.from("bank_salden").select("account_iban, saldo"),
     sb.from("bank_sync_state").select("last_success_at").eq("id", 1).maybeSingle(),
     sb.from("zahlungs_warnungen_quittiert").select("schluessel").like("schluessel", "bank_%"),
+    sb.from("liquiditaet_einstellungen").select("daten").eq("id", 1).maybeSingle(),
   ]);
   const erledigt = new Set((quitt ?? []).map((q) => q.schluessel as string));
 
@@ -38,6 +39,7 @@ export async function ladeBankAuffaelligkeiten(sb: SupabaseClient): Promise<{ of
     berlinStunde,
     jetztMs: jetzt.getTime(),
     letzterAbruf: (state?.last_success_at as string) ?? null,
+    geplantGehaltskonto: geplanteFuersGehaltskonto((liq?.daten as { geplanteZahlungen?: [] } | null)?.geplanteZahlungen),
     salden: (salden ?? []).map((s) => ({ iban: String(s.account_iban), saldo: Number(s.saldo) })),
   });
   return { offen: alle.filter((w) => !w.schluessel || !erledigt.has(w.schluessel)), geprueftAm: jetzt.toISOString() };
