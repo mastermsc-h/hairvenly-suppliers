@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { AlertTriangle, Check, ChevronDown, Loader2, ShieldAlert, ShieldCheck } from "lucide-react";
-import type { Auffaelligkeit, AuffRegel } from "@/lib/bank/auffaelligkeiten";
+import type { Auffaelligkeit, AuffRegel, PrognoseTag } from "@/lib/bank/auffaelligkeiten";
 import { zahlungsWarnungQuittieren } from "@/lib/actions/zahlungs-warnungen";
 
 const REGEL_LABEL: Record<AuffRegel, string> = {
@@ -117,6 +117,7 @@ function Karte({ w, index, onErledigt }: { w: Auffaelligkeit; index: number; onE
         </div>
       )}
       <p className="mt-1.5 text-sm text-neutral-700">{w.text}</p>
+      {w.termine && w.termine.length > 0 && <Zeitleiste termine={w.termine} start={w.betrag ?? 0} />}
       {w.schluessel && (
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
           <input
@@ -137,6 +138,44 @@ function Karte({ w, index, onErledigt }: { w: Auffaelligkeit; index: number; onE
       )}
       {!w.schluessel && <p className="mt-1.5 text-[11px] text-neutral-400">Verschwindet von selbst, sobald es wieder passt.</p>}
       {fehler && <p className="mt-1 text-xs text-red-600">{fehler}</p>}
+    </div>
+  );
+}
+
+const WT = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+const kurz = (iso: string) => `${WT[new Date(iso + "T12:00:00Z").getUTCDay()]} ${iso.slice(8, 10)}.${iso.slice(5, 7)}.`;
+const rund = (n: number) => (n < 0 ? "−" : "") + Math.round(Math.abs(n)).toLocaleString("de-DE") + " €";
+
+/** Vorausgerechneter Kontostand: Balken je Abbuchungstag, rot sobald im Minus. */
+function Zeitleiste({ termine, start }: { termine: PrognoseTag[]; start: number }) {
+  const max = Math.max(Math.abs(start), ...termine.map((t) => Math.abs(t.saldo)), 1);
+  return (
+    <div className="mt-3 rounded-lg bg-neutral-50 p-3">
+      <div className="mb-2 flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-neutral-500">
+        <span>Vorschau Kontostand</span>
+        <span>heute {rund(start)}</span>
+      </div>
+      <div className="space-y-1.5">
+        {termine.map((t) => {
+          const minus = t.saldo < 0;
+          return (
+            <div key={t.datum} className="grid grid-cols-[64px_1fr_86px] items-center gap-2 text-xs md:grid-cols-[72px_minmax(0,1.2fr)_minmax(0,1fr)_92px]">
+              <span className={`font-semibold tabular-nums ${minus ? "text-red-700" : "text-neutral-700"}`}>{kurz(t.datum)}</span>
+              <span className="hidden truncate text-neutral-600 md:block" title={t.posten.map((x) => `${x.label} ${rund(x.betrag)}`).join(", ")}>
+                {t.posten.map((x) => `${x.label} ${x.betrag > 0 ? "+" : ""}${rund(x.betrag)}`).join(" · ")}
+              </span>
+              <span className="relative h-2.5 overflow-hidden rounded-full bg-neutral-200">
+                <span
+                  className={`absolute inset-y-0 left-0 rounded-full ${minus ? "bg-red-500" : t.saldo < 2000 ? "bg-amber-400" : "bg-emerald-400"}`}
+                  style={{ width: `${Math.max(3, (Math.abs(t.saldo) / max) * 100)}%` }}
+                />
+              </span>
+              <span className={`text-right font-semibold tabular-nums ${minus ? "text-red-700" : "text-neutral-900"}`}>{rund(t.saldo)}</span>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-2 text-[11px] text-neutral-400">Rot = Konto im Minus. Balkenlänge = Höhe des Kontostands.</p>
     </div>
   );
 }

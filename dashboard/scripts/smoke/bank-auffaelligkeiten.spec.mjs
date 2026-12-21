@@ -95,11 +95,27 @@ check("Lieferant (eigene Prüfung) → nichts", regeln([tx("2026-11-29", -40000,
 // ── Zustände ──
 check("Konto im Minus → rot", regeln([], opts({ salden: [{ iban: SPK, saldo: -120 }, { iban: "PAYPAL", saldo: -5 }] })), ["saldo_negativ"]);
 {
-  const lohn = (d, a) => tx(d, a, "Mitarbeiter", "Lohn", "aus_personal", TARGO);
-  const o = opts({ heute: "2026-12-20", jetztMs: Date.parse("2026-12-20T07:00:00Z"), salden: [{ iban: TARGO, saldo: 3000 }] });
-  check("Gehaltskonto knapp (ab 15.) → rot", regeln([lohn("2026-11-28", -38000), lohn("2026-12-05", -2000)], o), ["gehaltskonto_knapp"]);
-  check("Gehaltskonto reicht → nichts", regeln([lohn("2026-11-28", -38000)], { ...o, salden: [{ iban: TARGO, saldo: 45000 }] }), []);
-  check("Gehaltskonto vor dem 15. → nichts", regeln([lohn("2026-11-28", -38000)], { ...o, heute: "2026-12-10" }), []);
+  // Gehaltskonto-Vorschau: Krankenkassen am drittletzten Bankarbeitstag, Löhne am selben Tag, Miete am 1.
+  // Okt. + Nov. 2026 wie echt (26.11. = drittletzter Bankarbeitstag), heute 21.12.2026
+  const kk = (d, a) => tx(d, a, "AOK Niedersachsen", "Beitraege", "aus_sozialversicherung", TARGO);
+  const lohn = (d, a) => tx(d, a, "ECHTZEITÜBERWEISUNG INLAND", "Gehalt", "aus_personal", TARGO);
+  const miete = (d) => tx(d, -3439.1, "REIFEN PLATE", "Miete", "aus_miete", TARGO);
+  const hist = [kk("2026-10-28", -20000), lohn("2026-10-28", -24000), miete("2026-10-01"),
+                kk("2026-11-26", -21000), lohn("2026-11-26", -20500), miete("2026-11-02"), miete("2026-12-01")];
+  const o = opts({ heute: "2026-12-21", jetztMs: Date.parse("2026-12-21T09:00:00Z"), salden: [{ iban: TARGO, saldo: 9000 }] });
+  const p = A.prognoseKonto(hist, TARGO, 9000, "2026-12-21");
+  check("Vorschau: erster Minus-Tag = drittletzter Bankarbeitstag (29.12., Feiertage 25./26.)", p.ersterMinus?.datum, "2026-12-29");
+  check("Vorschau: Miete Dez. schon gebucht → nicht nochmal, Jan. am 04.01. (1.1. Feiertag, 2./3. WE)", p.tage.filter((t) => t.posten.some((x) => x.label === "Miete")).map((t) => t.datum), ["2027-01-04"]);
+  const w = A.pruefeKonten(hist, o).find((x) => x.regel === "gehaltskonto_knapp");
+  check("Warnung nennt den Tag", w?.titel.includes("Di 29.12."), true);
+  check("Warnung gelb (8 Tage vorher)", w?.stufe, "gelb");
+  check("Warnung rot (≤ 5 Tage vorher)", A.pruefeKonten(hist, { ...o, heute: "2026-12-24" }).find((x) => x.regel === "gehaltskonto_knapp")?.stufe, "rot");
+  check("Genug Geld → keine Warnung", regeln(hist, { ...o, salden: [{ iban: TARGO, saldo: 60000 }] }), []);
+  check("Löhne schon gezahlt → keine Warnung", regeln([...hist, kk("2026-12-29", -21000), lohn("2026-12-29", -20500)],
+    { ...o, heute: "2026-12-30", salden: [{ iban: TARGO, saldo: 5000 }] }), []);
+  check("Minus erst in > 14 Tagen → keine Warnung", regeln(hist, { ...o, heute: "2026-12-10" }), []);
+  check("Nur ein Monat Historie → keine Vorschau", A.prognoseKonto([kk("2026-11-26", -21000)], TARGO, 100, "2026-12-21"), null);
+  check("Bankarbeitstage: Karfreitag/Ostermontag 2027 frei", [A.istBankTag("2027-03-26"), A.istBankTag("2027-03-29"), A.istBankTag("2027-03-30")], [false, false, true]);
 }
 {
   const shop = (d) => tx(d, 9000, "SHOPIFY", "SHOPIFY", "ein_shop");

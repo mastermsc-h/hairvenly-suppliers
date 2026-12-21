@@ -43,7 +43,11 @@ export type Auffaelligkeit = {
   betrag?: number;
   konto?: string | null;
   txId?: string;
+  /** Nur gehaltskonto_knapp: vorausgerechnete Abbuchungstage mit Kontostand danach. */
+  termine?: PrognoseTag[];
 };
+
+export type PrognoseTag = { datum: string; posten: { label: string; betrag: number }[]; summe: number; saldo: number };
 
 export type AuffOptionen = {
   heute: string; // YYYY-MM-DD (Berlin)
@@ -57,6 +61,7 @@ export type AuffOptionen = {
 const TAG_MS = 86_400_000;
 const tageZwischen = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / TAG_MS);
 const plusTage = (iso: string, n: number) => new Date(Date.parse(iso) + n * TAG_MS).toISOString().slice(0, 10);
+const eur0 = (n: number) => Math.round(n).toLocaleString("de-DE") + " €";
 const eur = (n: number) => n.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
 
 const TARGO_BLZ = "30020900";
@@ -81,6 +86,136 @@ function median(xs: number[]): number {
   const s = [...xs].sort((a, b) => a - b);
   const m = Math.floor(s.length / 2);
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+// ── Kontostand-Vorschau aus wiederkehrenden Buchungen ───────────────────────
+
+const WT = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+export const datumKurz = (iso: string) => `${WT[new Date(iso + "T12:00:00Z").getUTCDay()]} ${iso.slice(8, 10)}.${iso.slice(5, 7)}.`;
+const plusMonat = (ym: string, n: number) => {
+  const d = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1 + n, 1));
+  return d.toISOString().slice(0, 7);
+};
+const datumIn = (ym: string, tag: number) => {
+  const letzter = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0)).getUTCDate();
+  return `${ym}-${String(Math.min(tag, letzter)).padStart(2, "0")}`;
+};
+/** Ostersonntag (Gauß/Meeus). */
+function ostersonntag(y: number): string {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mon = Math.floor((h + l - 7 * m + 114) / 31), tag = ((h + l - 7 * m + 114) % 31) + 1;
+  return `${y}-${String(mon).padStart(2, "0")}-${String(tag).padStart(2, "0")}`;
+}
+/** Bankarbeitstag (TARGET): Mo–Fr ohne Neujahr, Karfreitag, Ostermontag, 1. Mai, 25./26. Dez. */
+export function istBankTag(iso: string): boolean {
+  const wd = new Date(iso + "T12:00:00Z").getUTCDay();
+  if (wd === 0 || wd === 6) return false;
+  if (["01-01", "05-01", "12-25", "12-26"].includes(iso.slice(5))) return false;
+  const ostern = ostersonntag(Number(iso.slice(0, 4)));
+  return iso !== plusTage(ostern, -2) && iso !== plusTage(ostern, 1);
+}
+/** Kein Bankarbeitstag → nächster (Banken buchen am nächsten Bankarbeitstag). */
+const naechsterBankTag = (iso: string) => {
+  let d = iso;
+  while (!istBankTag(d)) d = plusTage(d, 1);
+  return d;
+};
+/** Wie viele Bankarbeitstage liegen nach diesem Tag noch im selben Monat? (26.11.2026 → 2 = drittletzter) */
+function bankTageDanach(iso: string): number {
+  let n = 0;
+  for (let d = plusTage(iso, 1); d.slice(0, 7) === iso.slice(0, 7); d = plusTage(d, 1)) if (istBankTag(d)) n++;
+  return n;
+}
+/** Der Bankarbeitstag im Monat ym, nach dem noch n Bankarbeitstage kommen. */
+function bankTagVomEnde(ym: string, n: number): string {
+  let d = datumIn(ym, 31);
+  let rest = n;
+  while (true) {
+    if (istBankTag(d)) {
+      if (rest === 0) return d;
+      rest--;
+    }
+    d = plusTage(d, -1);
+  }
+}
+/** Gleiche „Art“ Buchung: Kategorie + Empfänger; generische Namen (Echtzeitüberweisung …) nur über die Kategorie. */
+function gruppeVon(t: AuffTx): string {
+  const n = normName(t.counterparty_name);
+  const generisch = !n || /(berweisung|echtzeit|lastschrift|gutschrift|dauerauftrag)/.test(n);
+  return `${t.kategorie ?? "?"}|${generisch ? "" : n}|${t.amount < 0 ? "-" : "+"}`;
+}
+function labelVon(t: AuffTx): string {
+  if (t.kategorie === "aus_personal") return "Löhne/Personal";
+  if (t.kategorie === "aus_sozialversicherung") return t.amount < 0 ? "Krankenkassen" : "Erstattung Krankenkasse";
+  if (t.kategorie === "ein_erstattung_personal") return "Erstattung Lohnfortzahlung";
+  if (t.kategorie === "aus_miete") return "Miete";
+  const n = t.counterparty_name?.trim();
+  return n && !/(BERWEISUNG|ECHTZEIT)/i.test(n) ? n : "Sonstiges";
+}
+
+/**
+ * Rechnet den Kontostand eines Kontos Tag für Tag voraus. Vorlage = Buchungen des letzten vollen
+ * Monats, die es auch im Monat davor gab (wiederkehrend: Löhne, Krankenkassen, Miete, Strom …),
+ * auf denselben Tag im Monat gelegt (Wochenende → Montag). Was diesen Monat schon gebucht ist
+ * (gleiche Art, Betrag ±35 %, ±7 Tage), fällt weg. Überträge, Privat und Einmaliges zählen nicht.
+ */
+export function prognoseKonto(txs: AuffTx[], iban: string, saldo: number, heute: string, tage = 35):
+  { tage: PrognoseTag[]; ersterMinus: PrognoseTag | null; tiefster: PrognoseTag } | null {
+  const eigene = txs.filter((t) => t.account_iban === iban && t.amount !== 0 && !(t.kategorie ?? "").startsWith("umbuchung") && t.kategorie !== "privat" && t.kategorie !== "info");
+  const m0 = heute.slice(0, 7), m1 = plusMonat(m0, -1), m2 = plusMonat(m0, -2);
+  const davor = new Set(eigene.filter((t) => t.booking_date.startsWith(m2)).map(gruppeVon));
+  const vorlage = eigene.filter((t) => t.booking_date.startsWith(m1) && davor.has(gruppeVon(t)));
+  if (!vorlage.length) return null;
+  const diesen = eigene.filter((t) => t.booking_date.startsWith(m0) && t.booking_date <= heute);
+  const verbraucht = new Set<string>();
+  const ende = plusTage(heute, tage);
+  const geplant: { datum: string; label: string; betrag: number }[] = [];
+
+  for (const offset of [0, 1, 2]) {
+    const ym = plusMonat(m0, offset);
+    for (const v of vorlage) {
+      const tag = Number(v.booking_date.slice(8, 10));
+      // Gegen Monatsende (Krankenkassen: drittletzter Bankarbeitstag, Löhne meist am selben Tag)
+      // zählt der Abstand zum Monatsende in Bankarbeitstagen, sonst der Kalendertag.
+      const roh = tag >= 22 ? bankTagVomEnde(ym, bankTageDanach(v.booking_date)) : datumIn(ym, tag);
+      let datum = naechsterBankTag(roh);
+      if (offset === 0) {
+        const g = gruppeVon(v);
+        const treffer = diesen.find(
+          (c) => !verbraucht.has(c.id) && gruppeVon(c) === g &&
+            Math.abs(c.amount - v.amount) <= Math.abs(v.amount) * 0.35 &&
+            Math.abs(Number(c.booking_date.slice(8, 10)) - tag) <= 7,
+        );
+        if (treffer) { verbraucht.add(treffer.id); continue; }
+        if (roh < heute) {
+          if (tageZwischen(roh, heute) > 3) continue; // längst fällig und nicht gekommen → einmalig ausgefallen
+          datum = naechsterBankTag(plusTage(heute, 1)); // Lastschrift kommt verspätet
+        }
+      }
+      if (datum < heute || datum > ende) continue;
+      geplant.push({ datum, label: labelVon(v), betrag: v.amount });
+    }
+  }
+
+  const proTag = new Map<string, Map<string, number>>();
+  for (const g of geplant) {
+    const m = proTag.get(g.datum) ?? new Map<string, number>();
+    m.set(g.label, (m.get(g.label) ?? 0) + g.betrag);
+    proTag.set(g.datum, m);
+  }
+  let stand = saldo;
+  const liste: PrognoseTag[] = [...proTag.keys()].sort().map((datum) => {
+    const posten = [...proTag.get(datum)!.entries()].map(([label, betrag]) => ({ label, betrag: Math.round(betrag * 100) / 100 }));
+    const summe = posten.reduce((s, x) => s + x.betrag, 0);
+    stand += summe;
+    return { datum, posten, summe, saldo: Math.round(stand * 100) / 100 };
+  });
+  if (!liste.length) return null;
+  const ersterMinus = liste.find((t) => t.saldo < 0) ?? null;
+  const tiefster = liste.reduce((m, t) => (t.saldo < m.saldo ? t : m), liste[0]);
+  return { tage: liste, ersterMinus, tiefster };
 }
 
 const kontoLabel = (iban: string | null) => (iban ? `…${iban.slice(-4)}` : "");
@@ -193,23 +328,28 @@ export function pruefeKonten(txs: AuffTx[], o: AuffOptionen): Auffaelligkeit[] {
     }
   }
 
-  // 8: Gehaltskonto reicht evtl. nicht für die restlichen Monatsausgaben (ab dem 15.)
+  // 8: Gehaltskonto — Kontostand aus den regelmäßigen Abbuchungen Tag für Tag vorausrechnen
+  // und den ungefähren Tag nennen, an dem es ins Minus rutscht.
   const targo = o.salden.find((s) => s.iban.startsWith("DE") && s.iban.slice(4, 12) === TARGO_BLZ);
-  const tagImMonat = Number(o.heute.slice(8, 10));
-  if (targo && tagImMonat >= 15) {
-    const monat = o.heute.slice(0, 7);
-    const vormonatDatum = new Date(Date.UTC(Number(o.heute.slice(0, 4)), Number(o.heute.slice(5, 7)) - 2, 1));
-    const vormonat = vormonatDatum.toISOString().slice(0, 7);
-    const raus = (m: string) => sortiert
-      .filter((t) => t.account_iban === targo.iban && t.amount < 0 && t.booking_date.startsWith(m) && !(t.kategorie ?? "").startsWith("umbuchung"))
-      .reduce((s, t) => s - t.amount, 0);
-    const bedarf = raus(vormonat) - raus(monat);
-    if (bedarf > 1000 && targo.saldo < bedarf * 0.9) {
+  if (targo) {
+    const p = prognoseKonto(sortiert, targo.iban, targo.saldo, o.heute);
+    const tage = p?.ersterMinus ? tageZwischen(o.heute, p.ersterMinus.datum) : 99;
+    // Nur warnen, wenn das Minus in den nächsten 14 Tagen droht — sonst stünde fast immer schon die
+    // nächste Lohnrunde in der Vorschau (es wird üblicherweise erst kurz vorher umgebucht).
+    if (p?.ersterMinus && tage <= 14) {
+      const grosse = [...p.ersterMinus.posten].filter((x) => x.betrag < 0).sort((a, b) => a.betrag - b.betrag).slice(0, 3)
+        .map((x) => `${x.label} ~${eur0(-x.betrag)}`).join(", ");
+      // spätester Umbuchungstag = Bankarbeitstag vor dem Minus-Tag
+      let bis = plusTage(p.ersterMinus.datum, -1);
+      while (!istBankTag(bis)) bis = plusTage(bis, -1);
+      const amTiefsten = p.tiefster.datum !== p.ersterMinus.datum
+        ? ` Mit den Abbuchungen bis ${datumKurz(p.tiefster.datum)} fehlen insgesamt rund ${eur0(-p.tiefster.saldo)}.` : "";
       out.push({
-        schluessel: null, regel: "gehaltskonto_knapp", stufe: targo.saldo < bedarf * 0.5 ? "rot" : "gelb",
-        titel: `Gehaltskonto könnte knapp werden: ${eur(targo.saldo)} auf dem Konto`,
-        text: `Letzten Monat gingen vom Gehaltskonto ${eur(raus(vormonat))} raus (Löhne, Krankenkassen, Miete …), diesen Monat bisher ${eur(raus(monat))}. Es fehlen voraussichtlich noch rund ${eur(bedarf - targo.saldo)} — rechtzeitig umbuchen, sonst platzen Lastschriften.`,
-        konto: targo.iban, betrag: targo.saldo,
+        schluessel: null, regel: "gehaltskonto_knapp", stufe: tage <= 5 ? "rot" : "gelb",
+        titel: `Gehaltskonto voraussichtlich ab ${datumKurz(p.ersterMinus.datum)} im Minus${tage <= 0 ? " (heute)" : tage === 1 ? " (morgen)" : ` (in ${tage} Tagen)`}`,
+        text: `Spätestens bis ${bis < o.heute ? "heute" : datumKurz(bis)} rund ${eur0(-p.ersterMinus.saldo)} aufs Gehaltskonto umbuchen. Heute sind ${eur0(targo.saldo)} drauf, am ${datumKurz(p.ersterMinus.datum)} kommen voraussichtlich ${grosse || "weitere Abbuchungen"}.${amTiefsten} (Termine und Beträge aus den regelmäßigen Abbuchungen der letzten Monate; künftige Umbuchungen sind nicht eingerechnet.)`,
+        datum: p.ersterMinus.datum, konto: targo.iban, betrag: targo.saldo,
+        termine: p.tage.filter((t) => Math.abs(t.summe) >= 300).slice(0, 10),
       });
     }
   }
@@ -255,6 +395,10 @@ export function pruefeKonten(txs: AuffTx[], o: AuffOptionen): Auffaelligkeit[] {
     });
   }
 
-  // Rot zuerst, dann neueste zuerst
-  return out.sort((a, b) => (a.stufe === b.stufe ? (b.datum ?? "9").localeCompare(a.datum ?? "9") : a.stufe === "rot" ? -1 : 1));
+  // Rot zuerst; innerhalb der Stufe Kontostand-Warnungen (Handlungsbedarf mit Termin) oben, dann neueste zuerst
+  const prio = (w: Auffaelligkeit) => (w.regel === "saldo_negativ" ? 0 : w.regel === "gehaltskonto_knapp" ? 1 : 2);
+  return out.sort((a, b) =>
+    a.stufe !== b.stufe ? (a.stufe === "rot" ? -1 : 1)
+      : prio(a) !== prio(b) ? prio(a) - prio(b)
+      : (b.datum ?? "9").localeCompare(a.datum ?? "9"));
 }
