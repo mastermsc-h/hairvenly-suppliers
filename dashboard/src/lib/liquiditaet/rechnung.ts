@@ -839,6 +839,8 @@ export interface Ereignis {
   /** Amanda noch nicht versandbereit, Ankunftsdatum vorbei/zu knapp/fehlt → Zahlung frühestens in 7 Tagen angenommen;
    *  Wert = eingetragenes Ankunftsdatum ("" = keins). Oberfläche: „Ankunft prüfen“. */
   etaPruefen?: string;
+  /** Geplante Einzelzahlung: Position in e.geplanteZahlungen (Datum im Diagramm änderbar). */
+  einzelIndex?: number;
   /** Echter Betrag aus einer Vormerkung der Bank (noch nicht gebucht). */
   vorgemerkt?: boolean;
   /** Ratenzahlung: an welchen Lieferanten. */
@@ -990,6 +992,8 @@ export const ZOLL_NACH_VERSAND_TAGE = 3;
  *  (Lohnsteuer fällig am 10., Lastschrift mit Schonfrist oft erst am 13.–15.). */
 export const VORGEMERKT_FENSTER = 15;
 const SOFORT_STATUS = ["ready_to_ship", "shipped", "in_customs", ...WARE_DA];
+/** Amanda-Bestellung ist zahlbar (versandbereit, unterwegs oder da) — vorher in Produktion, Zahlung erst bei Versand. */
+export const istZahlbar = (status: string) => SOFORT_STATUS.includes(status);
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** Label-Zusatz + Schätzungs-Merkmal für einen Steuerposten. */
@@ -1404,14 +1408,14 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
   }
 
   // 0c) Geplante Einzelzahlungen (Annahmen): eigener Posten am Tag; Vergangenheit steckt schon im Kontostand
-  for (const z of e.geplanteZahlungen ?? []) {
+  for (const [einzelIndex, z] of (e.geplanteZahlungen ?? []).entries()) {
     if (!z || !/^\d{4}-\d{2}-\d{2}$/.test(z.datum) || !(Number(z.betrag) > 0)) continue;
     if (z.datum < start) {
       hinweise.push(`Geplante Zahlung „${z.notiz || "ohne Notiz"}“ am ${deKurz(z.datum)} liegt vor dem Vorschau-Start — zählt nicht mehr (steckt schon im Kontostand). Bitte entfernen, falls erledigt.`);
       continue;
     }
     if (z.datum > ende) continue;
-    ereignisse.push({ datum: z.datum, betrag: r2(z.einnahme ? z.betrag : -z.betrag), art: "einzel", label: z.notiz || (z.einnahme ? "Geplanter Eingang" : "Geplante Zahlung") });
+    ereignisse.push({ datum: z.datum, betrag: r2(z.einnahme ? z.betrag : -z.betrag), art: "einzel", label: z.notiz || (z.einnahme ? "Geplanter Eingang" : "Geplante Zahlung"), einzelIndex });
   }
 
   // 1) Amanda-Bestellungen: Zahlung bei "versandbereit" (≈ Ankunft − X Tage), Einfuhrabgaben bei Ankunft

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { KATEGORIE_BY_KEY } from "@/lib/bank/kategorien";
-import { AG_FAKTOR, LIQ_DEFAULTS, SZENARIO_STANDARD, VERSAND_FRUEHESTENS_TAGE, bestellTage, flauteAbschnitte, ZOLL_NACH_VERSAND_TAGE, prognose, zahlGruppe, zerlegeRateSchluessel, type Ereignis, type LiqAktion, type LiqEinstellungen, type LiqRohdaten, type LiqSzenario, type TagesFlussTag, type VerlaufTag, type ZahlGruppe } from "@/lib/liquiditaet/rechnung";
+import { AG_FAKTOR, LIQ_DEFAULTS, SZENARIO_STANDARD, VERSAND_FRUEHESTENS_TAGE, bestellTage, flauteAbschnitte, ZOLL_NACH_VERSAND_TAGE, prognose, zahlGruppe, zerlegeRateSchluessel, type Ereignis, type LiqAktion, type LiqEinstellungen, type LiqRohdaten, type LiqSzenario, type TagesFlussTag, type VerlaufTag, type ZahlGruppe, istZahlbar } from "@/lib/liquiditaet/rechnung";
 import { SYMBOLE, TerminSymbol, symbolTyp, type SymbolTyp } from "./termin-symbol";
 import { AMPEL_STIL } from "../../orders/liquiditaet-badge";
 import EinfuhrRechnung from "./einfuhr-rechnung";
@@ -61,7 +61,7 @@ const GRUPPEN: Array<{ key: ZahlGruppe; name: string; typ: SymbolTyp }> = [
 ];
 
 /** Offene Lieferantenschulden nach einem Tag (EUR); Einfuhrabgaben nur zur Info, nicht in der Summe. */
-type Schulden = { amanda: number; raten: number; ratenGeschaetzt: number; einfuhr: number; summe: number };
+type Schulden = { amanda: number; amandaProduktion: number; raten: number; ratenGeschaetzt: number; einfuhr: number; summe: number };
 
 /** Zahlung, die gerade im Diagramm verschoben wird. Phase: ziehen (Maus gedrückt), waehlen (Zieltag anklicken), fertig (Vorschau, speichern). */
 type Zug = {
@@ -327,11 +327,22 @@ export default function Liquiditaet({
     if (ev.unterwegs) return { id: `bestellung-${ev.orderId}` };
     if (ev.art === "lieferant") return { id: `bestellung-${ev.orderId}`, oeffnen: `bestellung:${ev.orderId}` };
     if (ev.art === "einfuhr" && ev.orderId) return { id: `bestellung-${ev.orderId}` };
+    if (ev.art === "einzel" && ev.einzelIndex !== undefined) return { id: `einzel-${ev.einzelIndex}` };
     if (ev.art === "manuell") {
       const lieferant = ev.ratenLieferant ?? "";
       return { id: `rate-${manuellRaten.indexOf(ev)}`, oeffnen: `rate:${ev.rateTermin?.schluessel ?? lieferant}` };
     }
     return { id: terminId(ev) };
+  }
+
+  /** Datum einer geplanten Einzelzahlung direkt im Diagramm ändern — speichert sofort (nur diese Liste, andere
+   *  ungespeicherte Annahmen bleiben ungespeichert). User 21.12.2026: „das Datum des Bonus möchte ich verändern können“. */
+  async function einzelDatum(index: number, datum: string) {
+    const liste = (e.geplanteZahlungen ?? []).map((z, i) => (i === index ? { ...z, datum } : z));
+    setE((prev) => ({ ...prev, geplanteZahlungen: liste }));
+    setPin(null);
+    const res = await saveLiquiditaetEinstellungen({ ...gespeichert, geplanteZahlungen: liste });
+    setMsg(res.ok ? { ok: true, text: "Datum der Einzelzahlung gespeichert." } : { ok: false, text: res.error ?? "Fehler beim Speichern" });
   }
 
   function springeZu(ev: Ereignis) {
@@ -348,7 +359,8 @@ export default function Liquiditaet({
   const pinTag = pin ? chartData.find((d) => d.datum === pin.datum) : undefined;
   // Verbleibende Lieferantenschulden nach einem Tag: heute offen − bis dahin geplante Zahlungen
   const schuldenNach = useMemo(() => {
-    const amandaOffen = p.bestellungen.filter((b) => !b.bezahlt).reduce((s, b) => s + b.betragEur, 0);
+    // Je Bestellung: noch in Produktion = Zahlung erst bei Versand, also (noch) keine fällige Schuld (User 21.12.2026)
+    const amandaJe = p.bestellungen.filter((b) => !b.bezahlt).map((b) => ({ id: b.orderId, eur: b.betragEur, produktion: !istZahlbar(b.status) }));
     const ratenPos = roh.ratenPositionen ?? roh.manuellePositionen ?? [];
     const ratenOffen = ratenPos.reduce((s, x) => s + Math.max(0, x.restUsd), 0) / p.fx;
     // Raten zahlen die ältesten Rechnungen zuerst ab → die geschätzten (in Produktion) bleiben am längsten offen
@@ -358,9 +370,17 @@ export default function Liquiditaet({
       if (datum < p.start) return null;
       // Zahlungen "unterwegs" sind schon von der Schuld abgezogen (Rest an der Bestellung) — nicht doppelt
       const bis = (art: Ereignis["art"]) => p.ereignisse.filter((x) => x.art === art && !x.unterwegs && x.datum <= datum).reduce((s, x) => s - x.betrag, 0);
-      const amanda = Math.max(0, amandaOffen - bis("lieferant"));
+      const lief = p.ereignisse.filter((x) => x.art === "lieferant" && !x.unterwegs && x.datum <= datum);
+      let amandaFaellig = 0;
+      let amandaProduktion = 0;
+      for (const b of amandaJe) {
+        const rest = Math.max(0, b.eur - lief.filter((x) => x.orderId === b.id).reduce((s, x) => s - x.betrag, 0));
+        if (b.produktion) amandaProduktion += rest;
+        else amandaFaellig += rest;
+      }
+      const amanda = amandaFaellig + amandaProduktion;
       const raten = Math.max(0, ratenOffen - bis("manuell"));
-      return { amanda, raten, ratenGeschaetzt: Math.min(raten, geschaetztOffen), einfuhr: Math.max(0, einfuhrOffen - bis("einfuhr")), summe: amanda + raten };
+      return { amanda, amandaProduktion, raten, ratenGeschaetzt: Math.min(raten, geschaetztOffen), einfuhr: Math.max(0, einfuhrOffen - bis("einfuhr")), summe: amanda + raten };
     };
   }, [p, roh]);
   const pinSchulden = pin ? schuldenNach(pin.datum) : null;
@@ -860,6 +880,7 @@ export default function Liquiditaet({
               x={pin.x}
               onSchliessen={() => setPin(null)}
               onWaehlen={springeZu}
+              onEinzelDatum={einzelDatum}
             />
           )}
         </div>
@@ -1310,7 +1331,7 @@ export default function Liquiditaet({
         </div>
         <EinmaligeKosten liste={e.einmaligeKosten ?? []} monate={roh.basis.monate} onChange={(l) => set("einmaligeKosten", l)} />
         <PersonalAenderungen liste={e.personalAenderungen ?? []} p={p} onChange={(l) => set("personalAenderungen", l)} />
-        <GeplanteZahlungen liste={e.geplanteZahlungen ?? []} start={p.start} onChange={(l) => set("geplanteZahlungen", l)} />
+        <GeplanteZahlungen liste={e.geplanteZahlungen ?? []} start={p.start} onChange={(l) => set("geplanteZahlungen", l)} zeileCls={zeileCls} />
         <div className="mt-4 flex items-center gap-3">
           <button
             onClick={speichern}
@@ -1677,7 +1698,7 @@ function EtaPruefen({ ev, link }: { ev: { etaPruefen?: string; orderId?: string 
   );
 }
 
-function GeplanteZahlungen({ liste, start, onChange }: { liste: LiqEinstellungen["geplanteZahlungen"]; start: string; onChange: (l: LiqEinstellungen["geplanteZahlungen"]) => void }) {
+function GeplanteZahlungen({ liste, start, onChange, zeileCls }: { liste: LiqEinstellungen["geplanteZahlungen"]; start: string; onChange: (l: LiqEinstellungen["geplanteZahlungen"]) => void; zeileCls: (id: string) => string }) {
   const set = (i: number, patch: Partial<LiqEinstellungen["geplanteZahlungen"][number]>) => onChange(liste.map((k, j) => (j === i ? { ...k, ...patch } : k)));
   const inp = "rounded-lg border border-neutral-300 px-2 py-1 text-sm";
   return (
@@ -1687,7 +1708,7 @@ function GeplanteZahlungen({ liste, start, onChange }: { liste: LiqEinstellungen
       </div>
       <div className="mt-2 space-y-1.5">
         {liste.map((k, i) => (
-          <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
+          <div key={i} id={`einzel-${i}`} className={`flex flex-wrap items-center gap-2 rounded-md text-sm ${zeileCls(`einzel-${i}`)}`}>
             <input type="date" value={k.datum} onChange={(ev) => ev.target.value && set(i, { datum: ev.target.value })} className={inp} />
             <select value={k.einnahme ? "ein" : "aus"} onChange={(ev) => set(i, { einnahme: ev.target.value === "ein" || undefined })} className={inp}>
               <option value="aus">Ausgabe</option>
@@ -2140,7 +2161,7 @@ function terminId(ev: Pick<Ereignis, "art" | "datum" | "label">) {
   return ev.art === "aktion" ? `termin-aktion-${aktionName(ev.label)}` : `termin-${ev.art}-${ev.datum}-${ev.label}`;
 }
 
-const ZIEL_TEXT: Partial<Record<Ereignis["art"], string>> = { lieferant: "Termin ändern", manuell: "Termin ändern" };
+const ZIEL_TEXT: Partial<Record<Ereignis["art"], string>> = { lieferant: "Termin ändern", manuell: "Termin ändern", einzel: "In den Annahmen" };
 
 /** Eingeblendete Zahlungen im sichtbaren Zeitraum: Summen je Art + Liste (bezahlt = Bank, geplant = Vorschau). */
 function ZahlungsListe({ zeilen, zeigen, von, bis, onWaehlen }: { zeilen: ZahlZeile[]; zeigen: ZahlGruppe[]; von: string; bis: string; onWaehlen: (ev: Ereignis) => void }) {
@@ -2286,12 +2307,15 @@ function TagPopup({
   x,
   onSchliessen,
   onWaehlen,
+  onEinzelDatum,
 }: {
   datum: string;
   saldo: number;
   ereignisse: Ereignis[];
   tag: DiagrammTag;
   schulden: Schulden | null;
+  /** Geplante Einzelzahlung auf einen anderen Tag legen (speichert sofort). */
+  onEinzelDatum?: (index: number, datum: string) => void;
   /** Ratenlieferanten: Ware in Produktion ohne Rechnung (USD) — noch nicht in den Schulden. */
   kommendUsd?: Record<string, number>;
   x: number;
@@ -2324,7 +2348,34 @@ function TagPopup({
         {!!tag.buchungen?.length && tag.saldo !== undefined && ereignisse.length > 0 && (
           <div className="px-1 pt-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">Noch geplant · bis Tagesende abgezogen</div>
         )}
-        {ereignisse.map((x2, i) => (
+        {ereignisse.map((x2, i) =>
+          x2.art === "einzel" && x2.einzelIndex !== undefined && onEinzelDatum ? (
+            <div key={i} className="flex w-full items-start gap-1.5 rounded-md px-1 py-1 text-left text-neutral-600">
+              <TerminSymbol typ={symbolTyp(x2)} schaetzung={x2.schaetzung} />
+              <span className="min-w-0 flex-1">
+                <span className={`tabular-nums font-medium ${x2.betrag >= 0 ? "text-emerald-700" : "text-neutral-900"}`}>
+                  {x2.betrag < 0 ? "−" : "+"}{eur(Math.abs(x2.betrag))}
+                </span>{" "}
+                {x2.label}
+                <span className="mt-1 flex items-center gap-1.5">
+                  <span className="text-neutral-500">Datum:</span>
+                  <input
+                    type="date"
+                    defaultValue={x2.datum}
+                    onChange={(ev) => {
+                      const v = ev.target.value;
+                      if (/^\d{4}-\d{2}-\d{2}$/.test(v) && v !== x2.datum) onEinzelDatum(x2.einzelIndex!, v);
+                    }}
+                    className="rounded border border-neutral-300 px-1 py-0.5 text-xs"
+                    aria-label="Datum der Einzelzahlung"
+                  />
+                  <button onClick={() => onWaehlen(x2)} className="text-neutral-500 underline decoration-dotted underline-offset-2 hover:text-neutral-900">
+                    in den Annahmen
+                  </button>
+                </span>
+              </span>
+            </div>
+          ) : (
           <button
             key={i}
             onClick={() => onWaehlen(x2)}
@@ -2344,7 +2395,8 @@ function TagPopup({
               <ChevronRight size={12} />
             </span>
           </button>
-        ))}
+          ),
+        )}
       </div>
       {schulden && (
         <div className="mt-1 border-t border-neutral-100 px-1 pt-1.5">
@@ -2356,6 +2408,18 @@ function TagPopup({
             <span>Amanda</span>
             <span className="tabular-nums">{eur(schulden.amanda)}</span>
           </div>
+          {schulden.amandaProduktion > 0.5 && (
+            <>
+              <div className="flex justify-between text-neutral-400">
+                <span>davon fällig (geliefert / versandbereit)</span>
+                <span className="tabular-nums">{eur(schulden.amanda - schulden.amandaProduktion)}</span>
+              </div>
+              <div className="flex justify-between text-neutral-400">
+                <span>davon in Produktion (erst bei Versand)</span>
+                <span className="tabular-nums">{eur(schulden.amandaProduktion)}</span>
+              </div>
+            </>
+          )}
           <div className="flex justify-between text-neutral-600">
             <span>Ebru / Raten</span>
             <span className="tabular-nums">{eur(schulden.raten)}</span>
