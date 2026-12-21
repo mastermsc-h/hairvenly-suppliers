@@ -33,6 +33,7 @@
     "react-grid-layout": "^2.3.0",
     "recharts": "^3.8.1",
     "three": "^0.187.0",
+    "unpdf": "^0.12.1",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {

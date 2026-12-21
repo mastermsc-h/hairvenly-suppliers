@@ -1,21 +1,30 @@
 import { requireFeature } from "@/lib/auth";
-import { t, type Locale } from "@/lib/i18n";
-import { FileText } from "lucide-react";
+import { ladeUstProtokollStand, type ProtokollStand } from "@/lib/steuer/ust-protokolle";
+import Protokolle from "./protokolle";
 
-export default async function TransfersPage() {
-  const profile = await requireFeature("finances");
-  const locale = (profile.language ?? "de") as Locale;
+export default async function TransfersPage({ searchParams }: { searchParams: Promise<{ jahr?: string }> }) {
+  await requireFeature("finances");
+  const sp = await searchParams;
+  const jahr = Number(sp.jahr) || new Date().getFullYear();
+  let stand: ProtokollStand | null = null;
+  let fehler: string | null = null;
+  try {
+    stand = await ladeUstProtokollStand(jahr);
+  } catch (e) {
+    console.error("[transfers] Protokolle", e);
+    fehler = e instanceof Error ? e.message : String(e);
+  }
 
   return (
-    <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6">
+    <div className="p-4 md:p-8 max-w-6xl mx-auto space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-neutral-900">{t(locale, "finance.transfers.title")}</h1>
-        <p className="text-sm text-neutral-500 mt-1">{t(locale, "finance.transfers.subtitle")}</p>
+        <h1 className="text-xl font-semibold text-neutral-900">Übertragungsprotokolle</h1>
+        <p className="text-sm text-neutral-500 mt-1">
+          USt-Voranmeldungen vom Steuerberater: abgelegt und automatisch gegen Shop, Salon-Konto, Zoll-Abbuchungen und Konto geprüft.
+        </p>
       </div>
-      <div className="bg-white rounded-2xl border border-neutral-200 p-8 shadow-sm flex flex-col items-center justify-center gap-4 text-center min-h-[300px]">
-        <FileText size={48} className="text-neutral-300" />
-        <p className="text-neutral-500">{t(locale, "finance.transfers.coming_soon")}</p>
-      </div>
+      {fehler && <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">Protokolle konnten nicht geladen werden: {fehler}</div>}
+      {stand && <Protokolle stand={stand} />}
     </div>
   );
 }
