@@ -166,6 +166,23 @@ check("Konto im Minus → rot", regeln([], opts({ salden: [{ iban: SPK, saldo: -
   check("Warnung nennt Liquiditätsvorschau", w?.text.includes("Liquiditätsvorschau"), true);
 }
 {
+  // Manager: Dezember-Gehalt diesmal schon am 31.12. (statt Anfang Januar); Mustafa ab Nov. 4.800 brutto statt 2.600
+  const p = (d, a, name, zusatz = "GEHALT") => tx(d, a, null, `ECHTZEITÜBERWEISUNG INLAND  TBOL ${name} ${zusatz}`, "aus_personal", TARGO);
+  const hist = [p("2026-10-02", -3015.71, "MEHMET CAKMAK"), p("2026-11-02", -3015.71, "MEHMET CAKMAK"), p("2026-12-01", -3015.71, "MEHMET CAKMAK"),
+                p("2026-10-02", -1778.3, "MUSTAFA CAN"), p("2026-11-02", -1778.3, "MUSTAFA CAN"),
+                p("2026-10-02", -1933.96, "SEHMUS CAN"), p("2026-11-02", -1933.96, "SEHMUS CAN"), p("2026-12-01", -1989.4, "SEHMUS CAN")];
+  const ta = [{ person: "mehmet cakmak", fuer_monat: "2027-01", neues_datum: "2026-12-31" }, { person: "mustafa can", fuer_monat: "2027-01", neues_datum: "2026-12-31" }];
+  const geh = [{ name: "Mehmet", aenderungen: [{ ab: "2026-10-13", brutto: 4800 }] }, { name: "Mustafa", aenderungen: [{ ab: "2026-10-13", brutto: 2600 }, { ab: "2026-11-01", brutto: 4800 }] }];
+  const tageVon = (v) => v.tage.map((t) => [t.datum, Math.round(t.summe)]);
+  check("Ohne Änderungen: alle drei am 04.01., Mustafa mit altem Gehalt", tageVon(A.prognoseKonto(hist, TARGO, 0, "2026-12-21", 20)), [["2027-01-04", -6728]]);
+  const v = A.prognoseKonto(hist, TARGO, 0, "2026-12-21", 20, [], { terminAenderungen: ta, gehaelter: geh });
+  check("Manager am 31.12. (Mustafa ≈ 3.010 nach Erhöhung), Sehmus bleibt 04.01.", tageVon(v), [["2026-12-31", -6026], ["2027-01-04", -1934]]);
+  check("Erhöhung gilt auch ohne Terminänderung", tageVon(A.prognoseKonto(hist, TARGO, 0, "2026-12-21", 20, [], { gehaelter: geh })), [["2027-01-04", -7960]]);
+  check("Schon am 30.12. gezahlt → nicht nochmal", tageVon(A.prognoseKonto([...hist, p("2026-12-30", -3015.71, "MEHMET CAKMAK"), p("2026-12-30", -3010, "MUSTAFA CAN")], TARGO, 0, "2026-12-30", 20, [], { terminAenderungen: ta, gehaelter: geh })), [["2027-01-04", -1934]]);
+  check("Im Januar: vorgezogenes Gehalt nicht nochmal am 04.01. (Sehmus mit Dez.-Betrag)", tageVon(A.prognoseKonto(hist, TARGO, 0, "2027-01-02", 5, [], { terminAenderungen: ta, gehaelter: geh })), [["2027-01-04", -1989]]);
+  check("Name nicht eindeutig (zwei „Mustafa“) → keine Gehaltsanpassung", tageVon(A.prognoseKonto(hist, TARGO, 0, "2026-12-21", 20, [], { gehaelter: [...geh, { name: "Mustafa", aenderungen: [{ ab: "2026-01-01", brutto: 9000 }] }] })), [["2027-01-04", -6728]]);
+}
+{
   const shop = (d) => tx(d, 9000, "SHOPIFY", "SHOPIFY", "ein_shop");
   const reihe = ["2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24"].map(shop);
   check("Shop-Auszahlungen seit 8 Tagen aus → rot", A.pruefeKonten(reihe, opts()).map((w) => `${w.regel}:${w.stufe}`), ["shopify_fehlt:rot"]);

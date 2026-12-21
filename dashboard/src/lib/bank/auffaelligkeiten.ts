@@ -58,7 +58,17 @@ export type AuffOptionen = {
   fensterTage?: number; // Umsätze der letzten n Tage prüfen (Standard 14)
   /** Geplante Einzelzahlungen fürs Gehaltskonto (aus der Liquiditätsvorschau): betrag < 0 = Abgang. */
   geplantGehaltskonto?: GeplanteZahlung[];
+  /** Einmalig verschobene Gehaltstermine (Tabelle gehalt_termin_aenderungen). */
+  terminAenderungen?: TerminAenderung[];
+  /** Bruttogehälter aus dem Mitarbeiterbereich (staff_salary_changes) — für Gehaltserhöhungen. */
+  gehaelter?: GehaltVerlauf[];
 };
+
+export type TerminAenderung = { person: string; fuer_monat: string; neues_datum: string };
+export type GehaltVerlauf = { name: string; aenderungen: { ab: string; brutto: number }[] };
+/** Netto steigt bei Gehaltserhöhung nur um gut die Hälfte des Bruttos (Lohnsteuer + Sozialabgaben);
+ *  geeicht an Mustafa 2.600 → 1.778 € und Mehmet 4.800 → 3.016 € netto. */
+const NETTO_ANTEIL_ERHOEHUNG = 0.56;
 
 export type GeplanteZahlung = { datum: string; betrag: number; label: string };
 
@@ -195,7 +205,8 @@ function labelVon(t: AuffTx): string {
  * auf denselben Tag im Monat gelegt (Wochenende → Montag). Was diesen Monat schon gebucht ist
  * (gleiche Art, Betrag ±35 %, ±7 Tage), fällt weg. Überträge, Privat und Einmaliges zählen nicht.
  */
-export function prognoseKonto(txs: AuffTx[], iban: string, saldo: number, heute: string, tage = 35, geplantExtra: GeplanteZahlung[] = []):
+export function prognoseKonto(txs: AuffTx[], iban: string, saldo: number, heute: string, tage = 35, geplantExtra: GeplanteZahlung[] = [],
+  extra: { terminAenderungen?: TerminAenderung[]; gehaelter?: GehaltVerlauf[] } = {}):
   { tage: PrognoseTag[]; ersterMinus: PrognoseTag | null; tiefster: PrognoseTag } | null {
   const eigene = txs.filter((t) => t.account_iban === iban && t.amount !== 0 && !(t.kategorie ?? "").startsWith("umbuchung") && t.kategorie !== "privat" && t.kategorie !== "info");
   const m0 = heute.slice(0, 7), m1 = plusMonat(m0, -1), m2 = plusMonat(m0, -2), m3 = plusMonat(m0, -3);
@@ -244,6 +255,30 @@ export function prognoseKonto(txs: AuffTx[], iban: string, saldo: number, heute:
     for (const t of xs) vorlage.push(faktor === 1 ? t : { ...t, amount: Math.round(t.amount * faktor * 100) / 100 });
   }
   if (!vorlage.length && !geplantExtra.length) return null;
+  // Bruttogehalt je Person aus dem Mitarbeiterbereich (Name muss eindeutig passen, sonst nichts anpassen)
+  const verlaufVon = (person: string): GehaltVerlauf | null => {
+    if (!person) return null;
+    const tokens = person.split(" ");
+    const passend = (extra.gehaelter ?? []).filter((g) => {
+      const n = g.name.toLowerCase().trim().split(/\s+/).filter(Boolean);
+      return n.length > 0 && n.every((x) => tokens.includes(x));
+    });
+    return passend.length === 1 ? passend[0] : null;
+  };
+  const bruttoIm = (g: GehaltVerlauf, ym: string) => {
+    const stichtag = `${ym}-15`;
+    const gueltig = g.aenderungen.filter((a) => a.ab <= stichtag).sort((a, b) => a.ab.localeCompare(b.ab));
+    return gueltig.length ? gueltig[gueltig.length - 1].brutto : null;
+  };
+  // Gehalt für welchen Monat? Anfang des Monats = Gehalt des Vormonats.
+  const zeitraum = (datum: string) => (Number(datum.slice(8, 10)) >= 22 ? datum.slice(0, 7) : plusMonat(datum.slice(0, 7), -1));
+  const nettoAngepasst = (v: AuffTx, datum: string) => {
+    const g = v.kategorie === "aus_personal" ? verlaufVon(personVon(v)) : null;
+    if (!g) return v.amount;
+    const alt = bruttoIm(g, zeitraum(v.booking_date)), neu = bruttoIm(g, zeitraum(datum));
+    if (alt === null || neu === null || alt === neu) return v.amount;
+    return Math.round((v.amount - (neu - alt) * NETTO_ANTEIL_ERHOEHUNG) * 100) / 100;
+  };
   const diesen = eigene.filter((t) => t.booking_date.startsWith(m0) && t.booking_date <= heute);
   const verbraucht = new Set<string>();
   const ende = plusTage(heute, tage);
@@ -257,6 +292,16 @@ export function prognoseKonto(txs: AuffTx[], iban: string, saldo: number, heute:
       // zählt der Abstand zum Monatsende in Bankarbeitstagen, sonst der Kalendertag.
       const roh = tag >= 22 ? bankTagVomEnde(ym, bankTageDanach(v.booking_date)) : datumIn(ym, tag);
       let datum = naechsterBankTag(roh);
+      const p0 = personVon(v);
+      const verschoben = p0 ? (extra.terminAenderungen ?? []).find((a) => a.person === p0 && a.fuer_monat === datum.slice(0, 7)) : undefined;
+      if (verschoben) {
+        // Einmalig anderer Termin (z. B. Dezember-Gehalt schon im Dezember). Schon bezahlt → steckt im Kontostand.
+        const betrag = nettoAngepasst(v, datum);
+        const bezahlt = verschoben.neues_datum < heute || eigene.some((c) => personVon(c) === p0 && c.booking_date >= plusTage(verschoben.neues_datum, -10) &&
+          c.booking_date <= heute && (/GEHALT/i.test(c.purpose ?? "") || Math.abs(c.amount - betrag) <= Math.abs(betrag) * 0.35));
+        if (!bezahlt && verschoben.neues_datum <= ende) geplant.push({ datum: verschoben.neues_datum, label: labelVon(v), betrag });
+        continue;
+      }
       if (offset === 0) {
         const g = gruppeVon(v), p = personVon(v);
         const treffer = diesen.find(
@@ -271,7 +316,7 @@ export function prognoseKonto(txs: AuffTx[], iban: string, saldo: number, heute:
         }
       }
       if (datum < heute || datum > ende) continue;
-      geplant.push({ datum, label: labelVon(v), betrag: v.amount });
+      geplant.push({ datum, label: labelVon(v), betrag: nettoAngepasst(v, datum) });
     }
   }
   // Geplante Einzelzahlungen (Liquiditätsvorschau): vergangene Tage stecken schon im Kontostand.
@@ -413,7 +458,7 @@ export function pruefeKonten(txs: AuffTx[], o: AuffOptionen): Auffaelligkeit[] {
   // und den ungefähren Tag nennen, an dem es ins Minus rutscht.
   const targo = o.salden.find((s) => s.iban.startsWith("DE") && s.iban.slice(4, 12) === TARGO_BLZ);
   if (targo) {
-    const p = prognoseKonto(sortiert, targo.iban, targo.saldo, o.heute, 35, o.geplantGehaltskonto ?? []);
+    const p = prognoseKonto(sortiert, targo.iban, targo.saldo, o.heute, 35, o.geplantGehaltskonto ?? [], { terminAenderungen: o.terminAenderungen, gehaelter: o.gehaelter });
     const tage = p?.ersterMinus ? tageZwischen(o.heute, p.ersterMinus.datum) : 99;
     // Nur warnen, wenn das Minus in den nächsten 14 Tagen droht — sonst stünde fast immer schon die
     // nächste Lohnrunde in der Vorschau (es wird üblicherweise erst kurz vorher umgebucht).
