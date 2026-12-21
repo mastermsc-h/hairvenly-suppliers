@@ -1,9 +1,15 @@
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import type { Profile, FeatureKey } from "@/lib/types";
 
-/** Returns the current user's profile, redirecting to /login if not signed in. */
-export async function requireProfile(): Promise<Profile> {
+/**
+ * Returns the current user's profile, redirecting to /login if not signed in.
+ * React cache(): Layout, Seite und eingebettete Server-Komponenten fragen in derselben Anfrage nur EINMAL
+ * Auth + Profil ab (vorher je Aufruf 2 Netz-Rundreisen). Gilt nur innerhalb einer Anfrage — nichts wird
+ * zwischen Anfragen oder Nutzern geteilt.
+ */
+export const requireProfile = cache(async function requireProfile(): Promise<Profile> {
   const supabase = await createClient();
   const {
     data: { user },
@@ -28,7 +34,7 @@ export async function requireProfile(): Promise<Profile> {
   }
 
   return profile as Profile;
-}
+});
 
 export async function requireAdmin(): Promise<Profile> {
   const profile = await requireProfile();
