@@ -233,6 +233,25 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
   }
   const imBasis = tx.filter((t) => t.booking_date >= basisVon && t.booking_date <= basisBis);
   const gruppe = (k: string | null) => KATEGORIE_BY_KEY[k ?? "unklar"]?.gruppe;
+
+  // ── Ab heute Gebuchtes: steckt im Startstand, darf nicht nochmal geschätzt werden (rechnung.ts heuteAbgleich) ──
+  const berlin = (iso: string) => new Date(iso).toLocaleString("sv-SE", { timeZone: "Europe/Berlin" }); // "2026-12-23 10:15:25"
+  const abrufNachmittag = ((salden ?? []) as Array<{ account_iban: string; abgerufen_am: string }>)
+    .filter((s) => istGeschaeftskonto(s.account_iban) && s.abgerufen_am)
+    .some((s) => berlin(s.abgerufen_am) >= `${heute} 12:00`);
+  const tagGebucht = [...new Set([heute, ...tx.filter((t) => t.booking_date > heute).map((t) => t.booking_date)])].map((datum) => {
+    const am = tx.filter((t) => t.booking_date === datum);
+    const ein = am.filter((t) => gruppe(t.kategorie) === "einnahmen");
+    const laufendAm = new Map<string, number>();
+    for (const t of am) if (istLaufend(t.kategorie ?? "unklar")) laufendAm.set(t.kategorie as string, (laufendAm.get(t.kategorie as string) ?? 0) + t.amount);
+    return {
+      datum,
+      einnahmen: Math.round(ein.reduce((s, t) => s + t.amount, 0) * 100) / 100,
+      laufend: [...laufendAm.entries()].map(([kategorie, betrag]) => ({ kategorie, betrag: Math.round(betrag * 100) / 100 })),
+      // „STRIPE TECHNOLOGY …“ = Shop-Auszahlung; „STRIPE“ allein sind Treatwell-/Kleinbeträge
+      eingaengeDurch: ein.some((t) => t.amount > 0 && /^stripe technology/i.test(t.counterparty_name ?? "")) || (datum === heute && abrufNachmittag),
+    };
+  });
   const laufendMap = new Map<string, number>();
   let einnahmen = 0;
   let andereLieferanten = 0;
@@ -505,6 +524,7 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
       stand: b.stand,
       abgerufenAm: b.abgerufen_am,
     })),
+    tagGebucht,
     basis: {
       monate,
       tage: tageZwischen(basisVon, basisBis) + 1,

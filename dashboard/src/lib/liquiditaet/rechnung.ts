@@ -662,6 +662,8 @@ export interface LiqRohdaten {
   konten: Array<{ iban: string; saldo: number; anker: string }>;
   /** Kontostände direkt von der Bank (FinTS) — Sparkasse als Gegenprobe, Targobank separat. Nicht Teil der Rechnung. */
   bankSalden: Array<{ iban: string; saldo: number; stand: string; abgerufenAm: string }>;
+  /** Buchungen ab heute, die schon im Startstand stecken → für diese Tage nicht nochmal schätzen (heuteAbgleich). */
+  tagGebucht?: TagGebucht[];
   basis: {
     monate: string[];
     tage: number;
@@ -900,8 +902,32 @@ export interface Teilung {
   restAbgelaufenAm: string | null;
 }
 
+/** Was an einem Tag schon auf den Geschäftskonten gebucht ist (heute; selten auch der nächste Buchungstag). */
+export interface TagGebucht {
+  datum: string;
+  einnahmen: number;
+  /** Laufende Abgänge je Kategorie (negativ). */
+  laufend: Array<{ kategorie: string; betrag: number }>;
+  /** Die Eingänge des Tages sind durch: Stripe-Auszahlung gebucht (eine pro Tag) oder Bankabruf nach 12 Uhr. */
+  eingaengeDurch: boolean;
+}
+
+/** Abgleich eines Tages: Schätzung gegen schon Gebuchtes; `korrektur` nimmt den doppelten Teil aus der Kurve. */
+export interface HeuteAbgleich {
+  datum: string;
+  einnahmenGebucht: number;
+  /** Geschätzte Einnahmen, die an dem Tag noch dazukommen. */
+  einnahmenRest: number;
+  eingaengeDurch: boolean;
+  /** Geschätzte laufende Abgänge, die noch nicht gebucht sind (negativ). */
+  abgaengeRest: Array<{ kategorie: string; betrag: number }>;
+  korrektur: number;
+}
+
 export interface PrognoseErgebnis {
   start: string;
+  /** Tage, an denen Gebuchtes die Schätzung ersetzt (normalerweise nur heute). */
+  heuteAbgleich?: HeuteAbgleich[];
   /** Vorgemerkte Umsätze der Bank und wie sie zählen (ersetzt Schätzung / eingerechnet / steckt im Ø). */
   vorgemerkt?: VorgemerktInfo[];
   /** Gehaltsänderungen und ihre Wirkung auf die laufenden Abgänge. */
@@ -2218,6 +2244,46 @@ export interface TagesFlussTag {
   korrektur?: number;
 }
 
+/**
+ * Der Startstand enthält schon alles, was heute gebucht ist — die Tagesschätzung darf nur noch das ergänzen, was
+ * fehlt (User 23.12.2026: Stripe + Nexi waren da, die Vorschau schätzte trotzdem 9,8k Einnahmen obendrauf).
+ * - Einnahmen: Stripe zahlt einmal pro Werktag aus (26.11.–23.12.2026: 16 von 20 Tagen, meist bis 9:30, spätestens
+ *   11 Uhr). Ist sie gebucht oder war der Abruf nach 12 Uhr, kommt nichts mehr dazu; vorher Schätzung − Gebuchtes.
+ *   PayPal-Überträge am Nachmittag sind kein neues Geld (Guthaben steckt im Startstand).
+ * - Laufende Abgänge: je Kategorie Schätzung − Gebuchtes; was noch nicht gebucht ist, bleibt eingeplant.
+ * Wochenende: unverändert (Bank bucht nicht; beim gleichmäßigen Ø steht der Tag anteilig für die Werktage).
+ */
+export function heuteAbgleich(
+  gebucht: TagGebucht[],
+  start: string,
+  ende: string,
+  schaetzung: (datum: string) => { einnahmen: number; abgaenge: Array<{ kategorie: string; betrag: number }> },
+  ausgeblendet: string[],
+  /** Schätzung ohne Kategorien (Ø): alles Gebuchte zusammen gegenrechnen. */
+  gesamt: boolean,
+): HeuteAbgleich[] {
+  const aus = new Set(ausgeblendet);
+  return gebucht
+    .filter((g) => g.datum >= start && g.datum <= ende && ![0, 6].includes(new Date(`${g.datum}T00:00:00Z`).getUTCDay()))
+    .map((g) => {
+      const s = schaetzung(g.datum);
+      const einnahmenRest = g.eingaengeDurch ? 0 : r2(Math.max(0, s.einnahmen - g.einnahmen));
+      const schon = g.laufend.filter((x) => !aus.has(x.kategorie));
+      const abgaengeRest = s.abgaenge
+        .map((a) => ({ kategorie: a.kategorie, betrag: r2(Math.min(0, a.betrag - schon.filter((x) => gesamt || x.kategorie === a.kategorie).reduce((x, y) => x + y.betrag, 0))) }))
+        .filter((a) => a.betrag < 0);
+      const summe = (l: Array<{ betrag: number }>) => l.reduce((x, y) => x + y.betrag, 0);
+      return {
+        datum: g.datum,
+        einnahmenGebucht: r2(g.einnahmen),
+        einnahmenRest,
+        eingaengeDurch: g.eingaengeDurch,
+        abgaengeRest,
+        korrektur: r2(einnahmenRest - s.einnahmen + summe(abgaengeRest) - summe(s.abgaenge)),
+      };
+    });
+}
+
 export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null | undefined, szenario?: LiqSzenario | null, optionen?: PrognoseOptionen): PrognoseErgebnis {
   const e = mitDefaults(eIn);
   // "Nur das Nötigste": Bestellmengen nach Lagerbestand (Mindestbedarf, bis die Ziel-Reichweite erreicht ist)
@@ -2252,6 +2318,20 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
   for (const [d, k] of personal.proTag) korrGesamt.set(d, r2((korrGesamt.get(d) ?? 0) + k));
   const flauteRoh = new Map(plan.einnahmenKorrektur);
   for (const [d, k] of personal.proTag) flauteRoh.set(d, r2((flauteRoh.get(d) ?? 0) + k));
+  // Heute schon Gebuchtes steckt im Startstand → aus der Tagesschätzung herausnehmen
+  const abgleichSchnitt = heuteAbgleich(roh.tagGebucht ?? [], plan.start, plan.ende, (d) => ({
+    einnahmen: einnahmenProTag + (plan.einnahmenKorrektur.get(d) ?? 0),
+    abgaenge: [{ kategorie: "laufend", betrag: laufendProTag }],
+  }), e.ausgeblendeteKategorien, true);
+  const tgAm = new Map((tg?.details ?? []).map((x) => [x.datum, x]));
+  const abgleich = tg
+    ? heuteAbgleich(roh.tagGebucht ?? [], plan.start, plan.ende, (d) => {
+        const x = tgAm.get(d);
+        return { einnahmen: (x?.einnahmen ?? 0) + (x?.korrektur ?? 0), abgaenge: x?.abgaenge ?? [] };
+      }, e.ausgeblendeteKategorien, false)
+    : abgleichSchnitt;
+  for (const h of abgleich) korrGesamt.set(h.datum, r2((korrGesamt.get(h.datum) ?? 0) + h.korrektur));
+  for (const h of abgleichSchnitt) flauteRoh.set(h.datum, r2((flauteRoh.get(h.datum) ?? 0) + h.korrektur));
   let glaettung: Glaettung | null = null;
   if (szenario?.glaetten) {
     const g = glaetteLieferanten(plan.ereignisse, startSaldo, plan.start, plan.ende, proTag, korrGesamt, e.puffer, Math.max(100, szenario.minTeilEur), tg?.fluss ?? null);
@@ -2350,6 +2430,7 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
     lager: plan.lager,
     ebruNachbestellRechnungen: plan.ebruNachbestellRechnungen,
     vorgemerkt: plan.vorgemerkt,
+    heuteAbgleich: abgleich,
     personal: personal.zeilen,
     personalSumme: r2([...personal.proTag.values()].reduce((s, x) => s + x, 0)),
   };

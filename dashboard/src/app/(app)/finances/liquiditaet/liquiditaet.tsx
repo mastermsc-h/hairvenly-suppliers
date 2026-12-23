@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { KATEGORIE_BY_KEY } from "@/lib/bank/kategorien";
-import { AG_FAKTOR, LIQ_DEFAULTS, SZENARIO_STANDARD, VERSAND_FRUEHESTENS_TAGE, bestellTage, flauteAbschnitte, ZOLL_NACH_VERSAND_TAGE, prognose, zahlGruppe, zerlegeRateSchluessel, type Ereignis, type LiqAktion, type LiqEinstellungen, type LiqRohdaten, type LiqSzenario, type TagesFlussTag, type VerlaufTag, type ZahlGruppe, istZahlbar } from "@/lib/liquiditaet/rechnung";
+import { AG_FAKTOR, LIQ_DEFAULTS, SZENARIO_STANDARD, VERSAND_FRUEHESTENS_TAGE, bestellTage, flauteAbschnitte, ZOLL_NACH_VERSAND_TAGE, prognose, zahlGruppe, zerlegeRateSchluessel, type Ereignis, type LiqAktion, type LiqEinstellungen, type LiqRohdaten, type LiqSzenario, type HeuteAbgleich, type TagesFlussTag, type VerlaufTag, type ZahlGruppe, istZahlbar } from "@/lib/liquiditaet/rechnung";
 import { SYMBOLE, TerminSymbol, symbolTyp, type SymbolTyp } from "./termin-symbol";
 import { AMPEL_STIL } from "../../orders/liquiditaet-badge";
 import EinfuhrRechnung from "./einfuhr-rechnung";
@@ -45,6 +45,8 @@ type DiagrammTag = {
   saldo?: number;
   ist?: number;
   ev: Ereignis[];
+  /** Heute: schon Gebuchtes ersetzt die Schätzung. */
+  abgleich?: HeuteAbgleich;
   buchungen?: VerlaufTag["buchungen"];
   weitere?: number;
   zahlungen?: VerlaufTag["zahlungen"];
@@ -187,10 +189,12 @@ export default function Liquiditaet({
     // Heutige Buchungen stecken schon im Startstand, gehören aber als "bezahlt" zum ersten Vorschau-Tag
     const heute = verlauf.find((t) => t.datum === p.start);
     const flussAm = new Map((p.tagesFluss ?? []).map((f) => [f.datum, f]));
+    const abgleichAm = new Map((p.heuteAbgleich ?? []).map((h) => [h.datum, h]));
     const vorschau: DiagrammTag[] = p.tage.map((t, i) => ({
       ...t,
       ev: byDay.get(t.datum) ?? [],
       ...(flussAm.has(t.datum) ? { fluss: flussAm.get(t.datum) } : {}),
+      ...(abgleichAm.has(t.datum) ? { abgleich: abgleichAm.get(t.datum) } : {}),
       ...(i === 0 && heute?.zahlungen ? { zahlungen: heute.zahlungen } : {}),
       ...(i === 0 && heute?.buchungen.length ? { buchungen: heute.buchungen, weitere: heute.weitere } : {}),
     }));
@@ -748,8 +752,8 @@ export default function Liquiditaet({
                       <div className="font-semibold">{deDate(d.datum)}: {eur(d.saldo ?? d.ist ?? 0)}</div>
                       {pOhne && ohneAm.has(d.datum) && <div className="text-neutral-500">ohne Was-wäre-wenn: {eur(ohneAm.get(d.datum) ?? 0)}</div>}
                       <TagesBuchungen tag={d} />
-                      {d.fluss && <TagesFluss f={d.fluss} />}
-                      {!d.fluss && d.datum >= p.start && flauteAm(d.datum) && (
+                      {d.abgleich ? <TagesRest h={d.abgleich} /> : d.fluss && <TagesFluss f={d.fluss} />}
+                      {!d.fluss && !d.abgleich && d.datum >= p.start && flauteAm(d.datum) && (
                         <div className="text-amber-700">
                           Einnahmen heute ≈ {eur(p.einnahmenProTag * (flauteAm(d.datum)?.faktor ?? 1))} statt {eur(p.einnahmenProTag)} (Flaute {Math.round((flauteAm(d.datum)?.faktor ?? 1) * 100)} %)
                           · frei {eur(p.einnahmenProTag * (flauteAm(d.datum)?.faktor ?? 1) + p.laufendProTag)}
@@ -2276,6 +2280,27 @@ function TagesFluss({ f }: { f: TagesFlussTag }) {
   );
 }
 
+/** Heute: nur was zusätzlich zum schon Gebuchten noch erwartet wird. */
+function TagesRest({ h }: { h: HeuteAbgleich }) {
+  const gross = h.abgaengeRest.filter((a) => a.betrag <= -GROSSER_ABGANG || a.kategorie === "laufend");
+  const klein = h.abgaengeRest.filter((a) => !gross.includes(a)).reduce((s, a) => s + a.betrag, 0);
+  return (
+    <div className="space-y-0.5 border-t border-neutral-100 pt-1 text-neutral-600">
+      <div className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">Heute noch erwartet (geschätzt)</div>
+      {h.eingaengeDurch
+        ? <div>{h.einnahmenGebucht > 0 ? `Eingänge sind da (${eur(h.einnahmenGebucht)})` : "Heute keine Eingänge"} — keine weiteren geschätzt</div>
+        : <div><span className="tabular-nums font-medium text-emerald-700">+{eur(h.einnahmenRest)}</span> Einnahmen</div>}
+      {gross.map((a) => (
+        <div key={a.kategorie}>
+          <span className="tabular-nums font-medium text-neutral-900">−{eur(-a.betrag)}</span>{" "}
+          {a.kategorie === "laufend" ? "laufende Abgänge (Ø)" : a.kategorie === "umbuchung_gehalt" ? "Gehälter, Krankenkassen, Miete (über Targobank)" : KATEGORIE_BY_KEY[a.kategorie]?.label ?? a.kategorie}
+        </div>
+      ))}
+      {klein < -1 && <div><span className="tabular-nums font-medium text-neutral-900">−{eur(-klein)}</span> kleinere laufende Abgänge</div>}
+    </div>
+  );
+}
+
 function TagesBuchungen({ tag }: { tag: DiagrammTag }) {
   if (!tag.buchungen?.length) return null;
   // Erster Vorschau-Tag (heute): diese Buchungen sind schon passiert und stecken im Startstand — nicht nochmal abgezogen
@@ -2337,7 +2362,7 @@ function TagPopup({
       </div>
       <div className="px-1">
         <TagesBuchungen tag={tag} />
-        {tag.fluss && <TagesFluss f={tag.fluss} />}
+        {tag.abgleich ? <TagesRest h={tag.abgleich} /> : tag.fluss && <TagesFluss f={tag.fluss} />}
         {!!tag.buchungen?.length && (
           <Link href="/finances/bank" className="mt-1 inline-block text-neutral-500 underline decoration-dotted underline-offset-2 hover:text-neutral-900">
             Alle Kontoumsätze

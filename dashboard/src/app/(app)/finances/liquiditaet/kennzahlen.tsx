@@ -528,7 +528,8 @@ function TiefpunktInfo({ p, e, roh }: { p: PrognoseErgebnis; e: LiqEinstellungen
   const laufend = flussBis(p, p.tiefpunkt.datum) ?? frei * tageBis;
   // Was nicht aufgeht (Rundung; Zahlungen am Tiefpunkt-Tag nach dem tiefsten Stand)
   const personal = personalBis(roh, e, p, p.tiefpunkt.datum);
-  const rest = p.tiefpunkt.saldo - p.startSaldoGesamt - laufend - aktion - flaute - zahlungen - personal;
+  const heute = (p.heuteAbgleich ?? []).filter((h) => h.datum <= p.tiefpunkt.datum).reduce((s, h) => s + h.korrektur, 0);
+  const rest = p.tiefpunkt.saldo - p.startSaldoGesamt - laufend - aktion - flaute - zahlungen - personal - heute;
   return (
     <>
       <Abschnitt titel={`Vom Startstand bis zum ${deDate(p.tiefpunkt.datum)}`}>
@@ -537,6 +538,7 @@ function TiefpunktInfo({ p, e, roh }: { p: PrognoseErgebnis; e: LiqEinstellungen
         {aktion > 0 && <Z l="Aktionen (Mehrumsatz)" r={`+ ${eur(aktion)}`} ton="plus" />}
         {flaute < -1 && <Z l="Flaute nach der Aktion" sub="weniger Umsatz als normal (Annahme bei der Aktion)" r={`− ${eur(-flaute)}`} ton="minus" />}
         {Math.abs(personal) >= 1 && <Z l="Gehaltsänderungen" r={`${personal >= 0 ? "+" : "−"} ${eur(Math.abs(personal))}`} ton={personal >= 0 ? "plus" : "minus"} />}
+        {Math.abs(heute) >= 1 && <Z l="Heute schon gebucht" sub="steckt im Startstand, nicht nochmal geschätzt" r={`${heute >= 0 ? "+" : "−"} ${eur(Math.abs(heute))}`} ton={heute >= 0 ? "plus" : "minus"} />}
         {posten.map(([name, b]) => (
           <Z key={name} l={name} r={b < 0 ? `− ${eur(-b)}` : `+ ${eur(b)}`} ton={b < 0 ? "minus" : "plus"} />
         ))}
