@@ -420,6 +420,11 @@ function flussBis(p: PrognoseErgebnis, bis: string): number | null {
   return p.tagesFluss.filter((f) => f.datum <= bis).reduce((s, f) => s + f.einnahmen + f.abgaenge.reduce((a, x) => a + x.betrag, 0), 0);
 }
 
+/** Ø-Ansicht: Entlastung bis `bis`, weil Geld schon auf dem Gehaltskonto liegt (tagesgenau steckt sie in tagesFluss → 0). */
+function vorausBis(p: PrognoseErgebnis, bis: string): number {
+  return (p.gehaltVoraus?.proTag ?? []).filter((x) => x.datum <= bis).reduce((s, x) => s + x.betrag, 0);
+}
+
 function abgaengeBis(p: PrognoseErgebnis, bis: string) {
   const sum = new Map<string, number>();
   let aktion = 0;
@@ -494,6 +499,8 @@ function FreiInfo({ p, zeitraeume, roh, e }: { p: PrognoseErgebnis; zeitraeume: 
   const zahlungen = posten.reduce((s, [, b]) => s + b, 0);
   const laufend = flussBis(p, ende) ?? frei * n;
   const personal = personalBis(roh, e, p, ende);
+  const heute = (p.heuteAbgleich ?? []).reduce((s, h) => s + h.korrektur, 0);
+  const voraus = vorausBis(p, ende);
   return (
     <>
       <Abschnitt titel="Rechnung pro Tag">
@@ -510,7 +517,9 @@ function FreiInfo({ p, zeitraeume, roh, e }: { p: PrognoseErgebnis; zeitraeume: 
           <Z key={name} l={name} r={b < 0 ? `− ${eur(-b)}` : `+ ${eur(b)}`} ton={b < 0 ? "minus" : "plus"} />
         ))}
         {Math.abs(personal) >= 1 && <Z l="Gehaltsänderungen" sub="Erhöhungen / Kündigungen (laufende Abgänge)" r={`${personal >= 0 ? "+" : "−"} ${eur(Math.abs(personal))}`} ton={personal >= 0 ? "plus" : "minus"} />}
-        <Z stark l="Bleibt im Zeitraum" sub="ohne Startstand" r={eur(laufend + aktion + flaute + zahlungen + personal)} />
+        {voraus >= 1 && <Z l="Liegt schon auf dem Gehaltskonto" sub="muss nicht nochmal übertragen werden" r={`+ ${eur(voraus)}`} ton="plus" />}
+        {Math.abs(heute) >= 1 && <Z l="Heute schon gebucht" sub="steckt im Startstand, nicht nochmal geschätzt" r={`${heute >= 0 ? "+" : "−"} ${eur(Math.abs(heute))}`} ton={heute >= 0 ? "plus" : "minus"} />}
+        <Z stark l="Bleibt im Zeitraum" sub="ohne Startstand" r={eur(laufend + aktion + flaute + zahlungen + personal + heute + voraus)} />
       </Abschnitt>
       <Hinweis>
         „Frei“ ist das, was nach Miete, Gehältern &amp; Co. übrig bleibt — daraus müssen Lieferanten, Einfuhrabgaben und Steuern bezahlt werden.
@@ -529,7 +538,8 @@ function TiefpunktInfo({ p, e, roh }: { p: PrognoseErgebnis; e: LiqEinstellungen
   // Was nicht aufgeht (Rundung; Zahlungen am Tiefpunkt-Tag nach dem tiefsten Stand)
   const personal = personalBis(roh, e, p, p.tiefpunkt.datum);
   const heute = (p.heuteAbgleich ?? []).filter((h) => h.datum <= p.tiefpunkt.datum).reduce((s, h) => s + h.korrektur, 0);
-  const rest = p.tiefpunkt.saldo - p.startSaldoGesamt - laufend - aktion - flaute - zahlungen - personal - heute;
+  const voraus = vorausBis(p, p.tiefpunkt.datum);
+  const rest = p.tiefpunkt.saldo - p.startSaldoGesamt - laufend - aktion - flaute - zahlungen - personal - heute - voraus;
   return (
     <>
       <Abschnitt titel={`Vom Startstand bis zum ${deDate(p.tiefpunkt.datum)}`}>
@@ -538,6 +548,7 @@ function TiefpunktInfo({ p, e, roh }: { p: PrognoseErgebnis; e: LiqEinstellungen
         {aktion > 0 && <Z l="Aktionen (Mehrumsatz)" r={`+ ${eur(aktion)}`} ton="plus" />}
         {flaute < -1 && <Z l="Flaute nach der Aktion" sub="weniger Umsatz als normal (Annahme bei der Aktion)" r={`− ${eur(-flaute)}`} ton="minus" />}
         {Math.abs(personal) >= 1 && <Z l="Gehaltsänderungen" r={`${personal >= 0 ? "+" : "−"} ${eur(Math.abs(personal))}`} ton={personal >= 0 ? "plus" : "minus"} />}
+        {voraus >= 1 && <Z l="Liegt schon auf dem Gehaltskonto" sub="muss nicht nochmal übertragen werden" r={`+ ${eur(voraus)}`} ton="plus" />}
         {Math.abs(heute) >= 1 && <Z l="Heute schon gebucht" sub="steckt im Startstand, nicht nochmal geschätzt" r={`${heute >= 0 ? "+" : "−"} ${eur(Math.abs(heute))}`} ton={heute >= 0 ? "plus" : "minus"} />}
         {posten.map(([name, b]) => (
           <Z key={name} l={name} r={b < 0 ? `− ${eur(-b)}` : `+ ${eur(b)}`} ton={b < 0 ? "minus" : "plus"} />

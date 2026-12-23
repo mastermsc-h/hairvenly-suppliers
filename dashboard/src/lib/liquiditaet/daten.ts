@@ -511,7 +511,8 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
   const leadWochen = Number(lieferant?.default_lead_weeks ?? 6);
 
   // Exakte Personalkosten importierter Lohnabrechnungen (nur Summen) — ersetzen geplante Bonus-Posten
-  const lohnabrechnungen = (await ladeLohnabrechnungen(sb, heute.slice(0, 7))).map((a) => ({ monat: a.monat, netto_summe: a.netto_summe, kk_summe: a.kk_summe }));
+  // Ab dem Vormonat: Krankenkassen/Bonus-Nachzahlungen laufen bis Mitte des Folgemonats (gehaltVoraus, ersetzte Bonus-Posten)
+  const lohnabrechnungen = (await ladeLohnabrechnungen(sb, plusTage(`${heute.slice(0, 7)}-01`, -1).slice(0, 7))).map((a) => ({ monat: a.monat, netto_summe: a.netto_summe, kk_summe: a.kk_summe }));
   return {
     lohnabrechnungen,
     heute,
@@ -525,6 +526,9 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
       abgerufenAm: b.abgerufen_am,
     })),
     tagGebucht,
+    gehaltskontoAbgaenge: alleTx
+      .filter((t) => t.account_iban?.slice(4, 12) === "30020900" && Number(t.amount) < 0 && t.booking_date >= plusTage(heute, -45))
+      .map((t) => ({ datum: t.booking_date, betrag: Number(t.amount) })),
     basis: {
       monate,
       tage: tageZwischen(basisVon, basisBis) + 1,

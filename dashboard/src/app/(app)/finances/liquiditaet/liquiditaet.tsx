@@ -517,7 +517,14 @@ export default function Liquiditaet({
       {roh.bankSalden.filter((b) => b.iban.slice(4, 12) === "30020900").map((b) => (
         <div key={b.iban} className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-neutral-200 bg-white px-4 py-2 text-sm">
           <span className="text-neutral-600">
-            Gehaltskonto Targobank …{b.iban.slice(-4)} <span className="text-xs text-neutral-400">(nicht in der Vorschau — Gehälter, Miete, Krankenkassen laufen dort über die Überträge von der Sparkasse)</span>
+            Gehaltskonto Targobank …{b.iban.slice(-4)} <span className="text-xs text-neutral-400">(für Gehälter, Krankenkassen, Miete — zählt nicht zum Kontostand)</span>
+            {p.gehaltVoraus && p.gehaltVoraus.gekuerzt >= 1 && (
+              <span className="block text-xs text-neutral-500">
+                Die nächsten geplanten Überträge sind deshalb um {eur(p.gehaltVoraus.gekuerzt)} gekürzt
+                {p.gehaltVoraus.bezahltVoraus >= 1 ? ` (davon ${eur(p.gehaltVoraus.bezahltVoraus)} schon bezahlt)` : ""}
+                {p.gehaltVoraus.naechster ? ` · nächster nötiger Übertrag ≈ ${eur(-p.gehaltVoraus.naechster.betrag)} am ${deDate(p.gehaltVoraus.naechster.datum)}` : ""}
+              </span>
+            )}
           </span>
           <span className="font-semibold tabular-nums">{eur(b.saldo)} <span className="text-xs font-normal text-neutral-400">Stand {deDate(b.stand)}</span></span>
         </div>
