@@ -409,6 +409,16 @@ export default function Liquiditaet({
   );
   const fensterVon = chartData[0]?.datum ?? p.start;
   const fensterBis = chartData.at(-1)?.datum ?? p.start;
+  // Termin-Marken stehen in einem eigenen Streifen über der Kurve; der Rand wächst mit der Zahl der Reihen
+  const [chartBreite, setChartBreite] = useState(1000);
+  // Die Schulden-Achse (erscheint beim Anklicken eines Tages) immer mitrechnen, sonst springt der Chart beim Klick
+  const plotBreite = Math.max(100, chartBreite - 16 - 44 - 44 - (zeigen.length ? 44 : 0));
+  const marken = markenReihen(
+    steuerMarken.filter(([datum]) => datum >= fensterVon && datum <= fensterBis),
+    new Map(chartData.map((t, i) => [t.datum, i])),
+    plotBreite,
+  );
+  const obenRand = marken.reihen ? marken.reihen * MARKEN_REIHE + 22 : 16;
   const zahlListe: ZahlZeile[] = zeigen.length
     ? chartData.flatMap((t) => [
         ...(t.zahlungen ?? []).filter((b) => zeigen.includes(b.gruppe)).map((b) => ({ datum: t.datum, gruppe: b.gruppe, label: b.name, betrag: b.betrag, bezahlt: true })),
@@ -698,11 +708,11 @@ export default function Liquiditaet({
             {zugFehler && <span className="text-red-700">{zugFehler}</span>}
           </div>
         )}
-        <div className="relative cursor-pointer [&_*:focus]:outline-none" style={{ width: "100%", height: 300 }}>
-          <ResponsiveContainer>
+        <div className="relative cursor-pointer [&_*:focus]:outline-none" style={{ width: "100%", height: 350 + obenRand }}>
+          <ResponsiveContainer onResize={(w) => setChartBreite(w)}>
             <ComposedChart
               data={chartAnzeige}
-              margin={{ top: 12, right: 8, left: 8, bottom: 0 }}
+              margin={{ top: obenRand, right: 8, left: 8, bottom: 0 }}
               onClick={diagrammKlick}
               onMouseMove={(state) => {
                 if (zug && (zug.phase === "ziehen" || zug.phase === "waehlen")) {
@@ -807,7 +817,16 @@ export default function Liquiditaet({
                     fillOpacity={0.08}
                     stroke="#f59e0b"
                     strokeOpacity={0.25}
-                    label={{ value: `Flaute ${Math.round(f.faktor * 100)} % · ${eur(p.einnahmenProTag * f.faktor)}/Tag`, position: "insideTopLeft", offset: 58, fontSize: 10, fill: "#b45309" }}
+                    label={(props: { viewBox?: { x?: number; y?: number; width?: number; height?: number } }) => {
+                      // Unten statt oben: dort läuft die Kurve selten. Schmale Abschnitte nur mit Prozent oder ohne Text
+                      const breite = props.viewBox?.width ?? 0;
+                      const prozent = `${Math.round(f.faktor * 100)} %`;
+                      return (
+                        <text x={(props.viewBox?.x ?? 0) + 4} y={(props.viewBox?.y ?? 0) + (props.viewBox?.height ?? 0) - 22} fontSize={10} fill="#b45309">
+                          {breite >= 100 ? `${prozent} · ${eur(p.einnahmenProTag * f.faktor)}/Tag` : breite >= 28 ? prozent : ""}
+                        </text>
+                      );
+                    }}
                   />
                 ))}
               <ReferenceLine y={0} stroke="#dc2626" strokeWidth={1.5} />
@@ -860,20 +879,34 @@ export default function Liquiditaet({
                   )}
                 />
               ))}
-              {steuerMarken.filter(([datum]) => datum >= fensterVon && datum <= fensterBis).map(([datum, evs]) => (
+              {marken.tage.map(({ datum, farbe, reihe }) => (
                 <ReferenceLine
                   key={datum}
                   x={datum}
-                  stroke={SYMBOLE[symbolTyp(evs[0])].farbe}
+                  stroke={farbe}
                   strokeDasharray="2 3"
                   strokeOpacity={0.6}
-                  label={(props: { viewBox?: { x?: number; y?: number } }) => <SteuerMarke x={props.viewBox?.x ?? 0} y={props.viewBox?.y ?? 0} evs={evs} />}
+                  label={(props: { viewBox?: { x?: number; y?: number } }) => {
+                    const x = props.viewBox?.x ?? 0;
+                    const y = props.viewBox?.y ?? 0;
+                    return <line x1={x} x2={x} y1={markeOben(y, reihe) + 16} y2={y} stroke={farbe} strokeDasharray="2 3" strokeOpacity={0.6} />;
+                  }}
+                />
+              ))}
+              {/* Kapseln nach allen Linien zeichnen, damit keine Linie durch eine Beschriftung läuft */}
+              {marken.tage.map(({ datum, posten }) => (
+                <ReferenceLine
+                  key={`m-${datum}`}
+                  x={datum}
+                  stroke="none"
+                  label={(props: { viewBox?: { x?: number; y?: number } }) => <TerminMarken x={props.viewBox?.x ?? 0} y={props.viewBox?.y ?? 0} posten={posten} />}
                 />
               ))}
             </ComposedChart>
           </ResponsiveContainer>
           {pin && pinTag && (
             <TagPopup
+              oben={obenRand}
               datum={pinTag.datum}
               saldo={pinTag.saldo ?? pinTag.ist ?? 0}
               ereignisse={pinTag.ev}
@@ -2089,23 +2122,58 @@ function IstMarke({ x, y, posten }: { x: number; y: number; posten: Array<{ name
   );
 }
 
-/** Steuer-Marke(n) oben im Diagramm: farbige Kapsel mit Symbol + Kürzel, gleicher Tag gestapelt. */
-function SteuerMarke({ x, y, evs }: { x: number; y: number; evs: Ereignis[] }) {
+const MARKEN_REIHE = 22;
+/** Oberkante einer Marken-Reihe; Reihe 0 liegt direkt über der Zeichenfläche (y = deren Oberkante). */
+const markeOben = (y: number, reihe: number) => y - 28 - reihe * MARKEN_REIHE;
+type Marke = { ev: Ereignis; text: string; breite: number; reihe: number; dx: number };
+
+/**
+ * Termin-Marken auf Reihen verteilen: jede in die unterste Reihe, in der sie keine andere berührt.
+ * Reicht der Platz nicht (Handy, lange Zeiträume), bleiben nur die Symbole.
+ */
+function markenReihen(tage: Array<[string, Ereignis[]]>, index: Map<string, number>, plotBreite: number) {
+  const verteile = (nurSymbol: boolean) => {
+    const ende: number[] = [];
+    const out = [...tage]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([datum, evs]) => {
+        const mitte = (((index.get(datum) ?? 0) + 0.5) / Math.max(1, index.size)) * plotBreite;
+        const posten = evs.map((ev): Marke => {
+          const text = nurSymbol ? "" : `${ev.schaetzung ? "≈" : ""}${SYMBOLE[symbolTyp(ev)].kurz}`;
+          const breite = nurSymbol ? 18 : 22 + text.length * 6;
+          // Am Rand nach innen rücken, damit nichts abgeschnitten wird
+          const links = Math.min(Math.max(mitte - breite / 2, 0), plotBreite - breite);
+          let reihe = ende.findIndex((x) => x + 6 <= links);
+          if (reihe < 0) reihe = ende.length;
+          ende[reihe] = links + breite;
+          return { ev, text, breite, reihe, dx: links - mitte };
+        });
+        return { datum, posten, reihe: Math.min(...posten.map((m) => m.reihe)), farbe: SYMBOLE[symbolTyp(evs[0])].farbe };
+      });
+    return { tage: out, reihen: ende.length };
+  };
+  const voll = verteile(false);
+  return voll.reihen > 4 ? verteile(true) : voll;
+}
+
+/** Marken eines Tages über dem Diagramm: farbige Kapsel mit Symbol + Kürzel. */
+function TerminMarken({ x, y, posten }: { x: number; y: number; posten: Marke[] }) {
   return (
     <g>
-      {evs.map((ev, i) => {
-        const s = SYMBOLE[symbolTyp(ev)];
-        const text = `${ev.schaetzung ? "≈" : ""}${s.kurz}`;
-        const w = 18 + text.length * 6;
-        const top = y + 2 + i * 18;
+      {posten.map((m, i) => {
+        const s = SYMBOLE[symbolTyp(m.ev)];
+        const top = markeOben(y, m.reihe);
+        const links = x + m.dx;
         return (
           <g key={i}>
-            <title>{`${ev.label}: ${eur(Math.abs(ev.betrag))}`}</title>
-            <rect x={x - w / 2} y={top} width={w} height={16} rx={8} fill="#fff" stroke={s.farbe} strokeWidth={1.2} />
-            <s.Icon x={x - w / 2 + 4} y={top + 3} width={10} height={10} color={s.farbe} strokeWidth={2.5} />
-            <text x={x - w / 2 + 16} y={top + 11.5} fontSize={9.5} fontWeight={600} fill={s.farbe}>
-              {text}
-            </text>
+            <title>{`${m.ev.label}: ${eur(Math.abs(m.ev.betrag))}`}</title>
+            <rect x={links} y={top} width={m.breite} height={16} rx={8} fill="#fff" stroke={s.farbe} strokeWidth={1.2} />
+            <s.Icon x={links + 4} y={top + 3} width={10} height={10} color={s.farbe} strokeWidth={2.5} />
+            {m.text && (
+              <text x={links + 16} y={top + 11.5} fontSize={9.5} fontWeight={600} fill={s.farbe}>
+                {m.text}
+              </text>
+            )}
           </g>
         );
       })}
@@ -2302,7 +2370,10 @@ function TagPopup({
   onWaehlen,
   onEinzelDatum,
   onFixDatum,
+  oben,
 }: {
+  /** Oberkante der Zeichenfläche — das Fenster verdeckt so die Termin-Marken nicht. */
+  oben: number;
   datum: string;
   saldo: number;
   ereignisse: Ereignis[];
@@ -2322,8 +2393,8 @@ function TagPopup({
   return (
     <div
       onClick={(ev) => ev.stopPropagation()}
-      style={links ? { right: `calc(100% - ${x - 8}px)` } : { left: x + 8 }}
-      className="absolute top-2 z-10 max-h-72 w-80 max-w-full cursor-default overflow-y-auto rounded-lg border border-neutral-300 bg-white p-2 text-xs shadow-lg"
+      style={{ top: oben, ...(links ? { right: `calc(100% - ${x - 8}px)` } : { left: `max(0px, min(${x + 8}px, 100% - 20rem))` }) }}
+      className="absolute z-10 max-h-80 w-80 max-w-full cursor-default overflow-y-auto rounded-lg border border-neutral-300 bg-white p-2 text-xs shadow-lg"
     >
       <div className="flex items-center justify-between gap-2 px-1 pb-1">
         <span className="font-semibold text-neutral-900">{deDate(datum)}: {eur(saldo)}</span>
