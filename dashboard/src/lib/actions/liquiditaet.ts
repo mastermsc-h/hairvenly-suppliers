@@ -84,6 +84,13 @@ export async function saveLiquiditaetEinstellungen(input: Partial<LiqEinstellung
     .slice(0, 60)
     .filter((k) => k && typeof k.datum === "string" && /^\d{4}-\d{2}-\d{2}$/.test(k.datum) && Number(k.betrag) > 0)
     .map((k) => ({ datum: k.datum, betrag: Math.min(10_000_000, Number(k.betrag)), notiz: String(k.notiz ?? "").slice(0, 80), ...(k.einnahme ? { einnahme: true } : {}) }));
+  // Von Hand gelegte Termine für Gehälter/Krankenkassen/Miete ("gehalt|2026-12" → Datum)
+  out.fixTermine = Object.fromEntries(
+    Object.entries(input.fixTermine && typeof input.fixTermine === "object" ? input.fixTermine : {})
+      .filter(([k, v]) => /^(gehalt|kk|miete)\|\d{4}-\d{2}$/.test(k) && datum(v))
+      .sort(([a], [b]) => b.slice(-7).localeCompare(a.slice(-7)))
+      .slice(0, 72),
+  );
   out.weitereAktionen = (Array.isArray(input.weitereAktionen) ? input.weitereAktionen : [])
     .slice(0, 12)
     .map((a) => aktionSauber(a))

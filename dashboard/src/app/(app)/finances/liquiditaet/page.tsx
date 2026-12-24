@@ -9,7 +9,7 @@ import UstMonate from "../ust-monate";
 import { ladeUstMonate } from "@/lib/steuer/ust-monate";
 import { ladeRohZusatz } from "@/lib/liquiditaet/erweitert";
 import { prognose, type LiqRohdaten } from "@/lib/liquiditaet/rechnung";
-import { vorschauStand, vorschauVergleich, type VorschauStand, type VorschauVergleich } from "@/lib/liquiditaet/vergleich";
+import { vergleichbar, vorschauStand, vorschauVergleich, type VorschauStand, type VorschauVergleich } from "@/lib/liquiditaet/vergleich";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +38,7 @@ async function standUndVergleich(
   roh: LiqRohdaten,
   p: ReturnType<typeof prognose>,
   verlauf: Awaited<ReturnType<typeof ladeKontoVerlauf>>,
-): Promise<VorschauVergleich | { erster: true } | null> {
+): Promise<VorschauVergleich | { erster: true; neueRechnung?: boolean } | null> {
   try {
     const heute = roh.heute;
     const neu = vorschauStand(p, heute, { glatt: roh.nachbestellung.kgVerbrauchMonat, wellig: roh.ebruNachbestellung?.kgVerbrauchMonat ?? null }, !!roh.lagerKg?.ersatz);
@@ -48,6 +48,7 @@ async function standUndVergleich(
     ]);
     if (!alt) return { erster: true };
     const altStand = alt.daten as VorschauStand;
+    if (!vergleichbar(altStand)) return { erster: true, neueRechnung: true };
     const gezahlt = verlauf
       .filter((t) => t.datum >= String(alt.tag).slice(0, 10))
       .flatMap((t) => (t.zahlungen ?? []).map((z) => ({ datum: t.datum, gruppe: z.gruppe, name: z.name, betrag: z.betrag })));

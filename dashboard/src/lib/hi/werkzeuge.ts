@@ -43,7 +43,7 @@ export const WERKZEUGE: Anthropic.Tool[] = [
   {
     name: "liquiditaet_vorschau",
     description:
-      "Liquiditätsvorschau wie /finances/liquiditaet, gleiche Rechnung wie die Seite: Startstand Sparkasse+PayPal, Ø Einnahmen und laufende Abgänge pro Tag, Tiefpunkt, alle geplanten Zahlungen (Amanda-Bestellungen, Ebru-Raten, Einfuhrabgaben inkl. angekommener Sendungen, deren DHL-Abbuchung noch aussteht, USt/LSt/ESt/GewSt, erwartete ESt-/GewSt-Nachzahlungen je Steuerjahr samt angehobener Vorauszahlungen, Aktionen wie Black Friday/Sales, Nachbestellungen), offene Lieferantenschulden und Hinweise. Zeitraum 14–548 Tage (Standard 90; für Fragen zu 2027/2028 länger wählen). Optional Was-wäre-wenn: nur das Nötigste nachbestellen (Bestellmengen nach Lagerbestand, voller Verbrauch erst wenn der Übervorrat abgebaut ist) und/oder Lieferanten ohne Engpass zahlen (Lieferantenzahlungen erst, wenn das Konto über der Reserve bleibt) — dann kommt auch der Vergleich ohne Szenario mit. Für Fragen zu Geld, Schulden, Zahlungsterminen, ob etwas bezahlbar ist.",
+      "Liquiditätsvorschau wie /finances/liquiditaet, gleiche Rechnung wie die Seite: Startstand aller Konten (Sparkasse, Targobank-Gehaltskonto, PayPal), Ø Einnahmen und laufende Abgänge pro Tag (ohne Gehälter, Krankenkassen, Miete — die stehen als eigene Zahlungen art=fix am Termin), Tiefpunkt, alle geplanten Zahlungen (Gehälter, Krankenkassen, Miete, Amanda-Bestellungen, Ebru-Raten, Einfuhrabgaben inkl. angekommener Sendungen, deren DHL-Abbuchung noch aussteht, USt/LSt/ESt/GewSt, erwartete ESt-/GewSt-Nachzahlungen je Steuerjahr samt angehobener Vorauszahlungen, Aktionen wie Black Friday/Sales, Nachbestellungen), offene Lieferantenschulden und Hinweise. Zeitraum 14–548 Tage (Standard 90; für Fragen zu 2027/2028 länger wählen). Optional Was-wäre-wenn: nur das Nötigste nachbestellen (Bestellmengen nach Lagerbestand, voller Verbrauch erst wenn der Übervorrat abgebaut ist) und/oder Lieferanten ohne Engpass zahlen (Lieferantenzahlungen erst, wenn das Konto über der Reserve bleibt) — dann kommt auch der Vergleich ohne Szenario mit. Für Fragen zu Geld, Schulden, Zahlungsterminen, ob etwas bezahlbar ist.",
     input_schema: {
       type: "object",
       properties: {
@@ -235,6 +235,11 @@ async function liquiditaet({ tage, nurBis, details = false, szenario, kgMonat }:
     wechselkursUsdProEur: p.fx,
     einnahmenProTag: p.einnahmenProTag,
     laufendeAbgaengeProTag: p.laufendProTag,
+    // Gehälter, Krankenkassen, Miete: eigene Zahlungen (art "fix") am Termin, hier nur umgerechnet pro Tag
+    gehaelterKrankenkassenMieteProTag: p.fixProTag,
+    freiProTag: Math.round(p.einnahmenProTag + p.laufendProTag + p.fixProTag),
+    gehaelterKrankenkassenMieteJeMonat: p.fixMonate.slice(0, details ? 24 : 4),
+    gehaltskontoTargobank: p.gehaltskonto,
     laufendeAbgaengeBasis: details ? roh.basis : { monate: roh.basis.monate, tage: roh.basis.tage, laufend: roh.basis.laufend },
     flauteNachAktionSumme: p.nachlaufSumme,
     tiefpunkt: p.tiefpunkt,

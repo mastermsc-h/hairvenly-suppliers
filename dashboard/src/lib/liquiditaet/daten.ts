@@ -29,6 +29,7 @@ import {
   type LiqRohdaten,
   type LiqVerschiebungen,
   type LiqVorgemerkt,
+  type Festkosten,
   type PrognoseErgebnis,
   type VerlaufTag,
   type ZahlGruppe,
@@ -37,6 +38,7 @@ import {
 } from "./rechnung";
 import { debtBucket } from "@/lib/order-debt";
 import { ladeLohnabrechnungen } from "@/lib/lohn/laden";
+import { gehaltsMonat, svMonat } from "@/lib/staff/personalkosten";
 import type { OrderStatus } from "@/lib/types";
 import { SALON_KONTO, SALON_NICHT_GEMELDET, eustZeitraum, ladeUstMonate } from "@/lib/steuer/ust-monate";
 
@@ -69,8 +71,12 @@ const istGeschaeftskonto = (iban: string | null) => !!iban && iban.slice(4, 12) 
 /** Amanda wird an "YW BEAUTY LINK" bezahlt (Rechnungsnummern AMANDAGRM…). */
 const istAmandaZahlung = (name: string | null, purpose: string | null) =>
   /yw\s*beauty/i.test(name ?? "") || /AMANDA/i.test(purpose ?? "");
-/** Laufende Abgänge: alle Ausgaben außer Wareneinkauf (läuft über die Bestellungen) + Übertrag Gehaltskonto + Privat. */
-const istLaufend = (k: string) => (k.startsWith("aus_") && k !== "aus_wareneinkauf") || k === "umbuchung_gehalt" || k === "privat";
+/** Laufende Abgänge: alle Ausgaben außer Wareneinkauf (läuft über die Bestellungen) + Privat. Überträge zwischen eigenen Konten zählen nicht. */
+const istLaufend = (k: string) => (k.startsWith("aus_") && k !== "aus_wareneinkauf") || k === "privat";
+/** Gehaltskonto: diese Kategorien stehen als eigene Posten am Termin in der Vorschau (rechnung.ts festkostenPlan). */
+const FIX_KATEGORIEN = ["aus_personal", "aus_sozialversicherung", "aus_miete"];
+/** Rechnung einer Firma (EGYM Wellpass …) unter „Personal“ ist kein Gehalt → laufende Kosten. */
+const istFirma = (t: Pick<Tx, "counterparty_name">) => /\b(gmbh|ag|kg|mbh|ug|se|ltd|inc|co)\b/i.test(t.counterparty_name ?? "");
 
 interface Tx {
   account_iban: string | null;
@@ -211,7 +217,23 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
     const last = kt.at(-1)?.booking_date ?? a.am;
     if (last > saldoStand) saldoStand = last;
   }
-  const startSaldo = Math.round(konten.reduce((s, k) => s + k.saldo, 0) * 100) / 100;
+  // Gehaltskonto (Targobank): zählt zum Kontostand (User 24.12.2026) — so ändert ein Übertrag dorthin die Kurve nicht.
+  // Kein Monatsabschluss im Verwendungszweck → Stand direkt von der Bank.
+  const gehaltTx = alleTx.map((t) => ({ ...t, amount: Number(t.amount) })).filter((t) => t.account_iban && !istGeschaeftskonto(t.account_iban));
+  const targo = ((salden ?? []) as Array<{ account_iban: string; saldo: number; stand: string }>).find((b) => b.account_iban.slice(4, 12) === GEHALTSKONTO_BLZ);
+  let unterwegs = 0;
+  if (targo) {
+    konten.push({ iban: targo.account_iban, saldo: Number(targo.saldo), anker: String(targo.stand).slice(0, 10), vonBank: true });
+    // Übertrag von der Sparkasse schon abgebucht, drüben noch nicht gutgeschrieben → nicht verlieren
+    const eingaenge = gehaltTx.filter((t) => t.amount > 0 && t.booking_date >= plusTage(heute, -6)).map((t) => ({ datum: t.booking_date, cent: Math.round(t.amount * 100), frei: true }));
+    for (const t of tx) {
+      if (t.kategorie !== "umbuchung_gehalt" || t.amount >= 0 || t.booking_date < plusTage(heute, -4)) continue;
+      const da = eingaenge.find((x) => x.frei && x.cent === Math.round(-t.amount * 100) && x.datum >= plusTage(t.booking_date, -2));
+      if (da) da.frei = false;
+      else unterwegs -= t.amount;
+    }
+  }
+  const startSaldo = Math.round((konten.reduce((s, k) => s + k.saldo, 0) + unterwegs) * 100) / 100;
 
   // ── Basiszeitraum: letzte bis zu 3 volle Kalendermonate mit vollständigen Daten ──
   const datenAb = tx[0]?.booking_date ?? heute;
@@ -231,7 +253,14 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
     basisBis = saldoStand;
     basisVon = plusTage(saldoStand, -29);
   }
-  const imBasis = tx.filter((t) => t.booking_date >= basisVon && t.booking_date <= basisBis);
+  // Kleine Kosten auf dem Gehaltskonto (Strom, Versicherung, Privat …) laufen im Ø mit
+  const gehaltLaufend = gehaltTx.filter((t) => {
+    const k = t.kategorie ?? "unklar";
+    return istLaufend(k) && (!FIX_KATEGORIEN.includes(k) || (k === "aus_personal" && istFirma(t)));
+  });
+  const laufTx = [...tx.filter((t) => istLaufend(t.kategorie ?? "unklar")), ...gehaltLaufend];
+  const zeitraum = (t: Tx) => t.booking_date >= basisVon && t.booking_date <= basisBis;
+  const imBasis = tx.filter(zeitraum);
   const gruppe = (k: string | null) => KATEGORIE_BY_KEY[k ?? "unklar"]?.gruppe;
 
   // ── Ab heute Gebuchtes: steckt im Startstand, darf nicht nochmal geschätzt werden (rechnung.ts heuteAbgleich) ──
@@ -243,7 +272,7 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
     const am = tx.filter((t) => t.booking_date === datum);
     const ein = am.filter((t) => gruppe(t.kategorie) === "einnahmen");
     const laufendAm = new Map<string, number>();
-    for (const t of am) if (istLaufend(t.kategorie ?? "unklar")) laufendAm.set(t.kategorie as string, (laufendAm.get(t.kategorie as string) ?? 0) + t.amount);
+    for (const t of laufTx) if (t.booking_date === datum) laufendAm.set(t.kategorie as string, (laufendAm.get(t.kategorie as string) ?? 0) + t.amount);
     return {
       datum,
       einnahmen: Math.round(ein.reduce((s, t) => s + t.amount, 0) * 100) / 100,
@@ -264,65 +293,58 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
     if (gruppe(k) === "einnahmen") {
       einnahmen += t.amount;
       plus(einnahmenDetailMap, `${k}|${t.account_iban}`, t.amount);
-    } else if (istLaufend(k)) {
-      laufendMap.set(k, (laufendMap.get(k) ?? 0) + t.amount);
-      plus(laufendDetailMap, `${k}|${t.account_iban}`, t.amount);
     } else if (k === "aus_wareneinkauf" && !istAmandaZahlung(t.counterparty_name, t.purpose)) andereLieferanten += t.amount;
   }
-  // Tagesmuster (für die tagesgenaue Ansicht): Einnahmen je Wochentag, laufende Abgänge je Tag im Monat
+  for (const t of laufTx.filter(zeitraum)) {
+    const k = t.kategorie as string;
+    plus(laufendMap, k, t.amount);
+    plus(laufendDetailMap, `${k}|${t.account_iban}`, t.amount);
+  }
+  // Einnahmen je Wochentag (am Wochenende bucht die Bank nichts, montags mehr)
   const wtSumme = [0, 0, 0, 0, 0, 0, 0];
   const wtTage = [0, 0, 0, 0, 0, 0, 0];
   for (let d = basisVon; d <= basisBis; d = plusTage(d, 1)) wtTage[new Date(`${d}T00:00:00Z`).getUTCDay()]++;
-  const laufendTagMap = new Map<string, number>();
-  for (const t of imBasis) {
-    const k = t.kategorie ?? "unklar";
-    if (gruppe(k) === "einnahmen") wtSumme[new Date(`${t.booking_date}T00:00:00Z`).getUTCDay()] += t.amount;
-    else if (istLaufend(k)) plus(laufendTagMap, `${k}|${Number(t.booking_date.slice(8, 10))}`, t.amount);
-  }
+  for (const t of imBasis) if (gruppe(t.kategorie) === "einnahmen") wtSumme[new Date(`${t.booking_date}T00:00:00Z`).getUTCDay()] += t.amount;
   const detail = (m: Map<string, number>) =>
     [...m.entries()].map(([key, summe]) => {
       const [kategorie, iban] = key.split("|");
       return { kategorie, iban, summe: Math.round(summe * 100) / 100 };
     });
-  // Gehaltskonto (Targobank): wofür der Übertrag von der Sparkasse ausgegeben wurde — nur zur Erklärung,
-  // zählt nicht extra (sonst doppelt: Übertrag + Ausgabe)
-  const gehaltMap = new Map<string, number>();
-  const gehaltTagMap = new Map<number, number>();
-  let gehaltEingang = 0;
-  for (const t of alleTx) {
-    if (!t.account_iban || istGeschaeftskonto(t.account_iban) || t.booking_date < basisVon || t.booking_date > basisBis) continue;
-    const betrag = Number(t.amount);
-    if (betrag > 0) gehaltEingang += betrag;
-    else {
-      plus(gehaltMap, t.kategorie ?? "unklar", betrag);
-      const tag = Number(t.booking_date.slice(8, 10));
-      gehaltTagMap.set(tag, (gehaltTagMap.get(tag) ?? 0) + betrag);
+  const tagesMuster = { einnahmenWochentag: wtSumme.map((summe, i) => ({ summe: Math.round(summe * 100) / 100, tage: wtTage[i] })) };
+
+  // ── Gehälter, Krankenkassen, Miete: gebucht je Lohnmonat bzw. Mietmonat (Gehaltskonto) ──
+  const lohnabrechnungenVoll = await ladeLohnabrechnungen(sb, plusTage(`${heute.slice(0, 7)}-01`, -1).slice(0, 7));
+  const fixMonate = new Map<string, { gehalt: number; kk: number; kkAbgang: number }>();
+  const mieteMonate = new Map<string, number>();
+  for (const t of gehaltTx) {
+    const k = t.kategorie ?? "unklar";
+    if (!FIX_KATEGORIEN.includes(k) || (k === "aus_personal" && istFirma(t))) continue;
+    if (k === "aus_miete") {
+      // Dauerauftrag am 1.; Ende des Monats abgebucht = Miete des Folgemonats. Gutschriften (Betriebskosten) zählen nicht
+      const m = Number(t.booking_date.slice(8, 10)) >= 27 ? plusTage(`${t.booking_date.slice(0, 7)}-28`, 5).slice(0, 7) : t.booking_date.slice(0, 7);
+      if (t.amount < 0) plus(mieteMonate, m, -t.amount);
+      continue;
     }
+    const m = k === "aus_personal" ? gehaltsMonat(t) : svMonat(t);
+    const x = fixMonate.get(m) ?? { gehalt: 0, kk: 0, kkAbgang: 0 };
+    if (k === "aus_personal") x.gehalt -= t.amount;
+    else {
+      x.kk -= t.amount;
+      if (t.amount < 0) x.kkAbgang -= t.amount;
+    }
+    fixMonate.set(m, x);
   }
-  // Tagesmuster. Der Übertrag aufs Gehaltskonto kommt unregelmäßig (wann ihr Geld rüberschiebt) — fällig ist das
-  // Geld aber, wenn Gehälter, Krankenkassen, Miete von der Targobank abgehen. Darum: Übertrag-Summe nach den
-  // Abgangstagen der Targobank verteilen.
-  const laufendTage = [...laufendTagMap.entries()].map(([key, summe]) => {
-    const [kategorie, tag] = key.split("|");
-    return { kategorie, tag: Number(tag), summe };
-  });
-  const uebertrag = laufendTage.filter((x) => x.kategorie === "umbuchung_gehalt").reduce((a, x) => a + x.summe, 0);
-  const gehaltAbSumme = [...gehaltTagMap.values()].reduce((a, x) => a + x, 0);
-  const laufendTageEcht =
-    uebertrag < 0 && gehaltAbSumme < 0
-      ? [
-          ...laufendTage.filter((x) => x.kategorie !== "umbuchung_gehalt"),
-          ...[...gehaltTagMap.entries()].map(([tag, summe]) => ({ kategorie: "umbuchung_gehalt", tag, summe: (uebertrag * summe) / gehaltAbSumme })),
-        ]
-      : laufendTage;
-  const tagesMuster = {
-    einnahmenWochentag: wtSumme.map((summe, i) => ({ summe: Math.round(summe * 100) / 100, tage: wtTage[i] })),
-    laufendTage: laufendTageEcht.map((x) => ({ ...x, summe: Math.round(x.summe * 100) / 100 })),
-  };
-  const gehaltskonto = gehaltMap.size
+  const cent = (n: number) => Math.round(n * 100) / 100;
+  const mieten = [...mieteMonate.entries()].filter(([m]) => m < aktMonat).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 3).map(([, b]) => b).sort((a, b) => a - b);
+  // Erster Monat der Kontodaten ist angeschnitten → nicht als üblicher Monat nehmen
+  const ersterVoll = plusTage(`${(gehaltTx[0]?.booking_date ?? heute).slice(0, 7)}-28`, 5).slice(0, 7);
+  const festkosten: Festkosten | null = fixMonate.size
     ? {
-        eingang: Math.round(gehaltEingang * 100) / 100,
-        ausgaben: [...gehaltMap.entries()].map(([kategorie, summe]) => ({ kategorie, summe: Math.round(summe * 100) / 100 })).sort((a, b) => a.summe - b.summe),
+        monate: [...fixMonate.entries()].filter(([m]) => m >= ersterVoll).map(([monat, x]) => ({ monat, gehalt: cent(x.gehalt), kk: cent(x.kk), kkAbgang: cent(x.kkAbgang) })).sort((a, b) => a.monat.localeCompare(b.monat)),
+        lohn: lohnabrechnungenVoll.map((a) => ({ monat: a.monat, gehalt: a.netto_summe, kk: a.kk_summe })),
+        mieteMonat: cent(mieten[Math.floor((mieten.length - 1) / 2)] ?? 0),
+        mieteGebucht: [...mieteMonate.entries()].map(([monat, betrag]) => ({ monat, betrag: cent(betrag) })),
+        unterwegs: cent(unterwegs),
       }
     : null;
   const monatsWerte = [...monate, aktMonat].map((m) => {
@@ -511,8 +533,8 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
   const leadWochen = Number(lieferant?.default_lead_weeks ?? 6);
 
   // Exakte Personalkosten importierter Lohnabrechnungen (nur Summen) — ersetzen geplante Bonus-Posten
-  // Ab dem Vormonat: Krankenkassen/Bonus-Nachzahlungen laufen bis Mitte des Folgemonats (gehaltVoraus, ersetzte Bonus-Posten)
-  const lohnabrechnungen = (await ladeLohnabrechnungen(sb, plusTage(`${heute.slice(0, 7)}-01`, -1).slice(0, 7))).map((a) => ({ monat: a.monat, netto_summe: a.netto_summe, kk_summe: a.kk_summe }));
+  // Ab dem Vormonat: Krankenkassen/Bonus-Nachzahlungen laufen bis Mitte des Folgemonats (ersetzte Bonus-Posten)
+  const lohnabrechnungen = lohnabrechnungenVoll.map((a) => ({ monat: a.monat, netto_summe: a.netto_summe, kk_summe: a.kk_summe }));
   return {
     lohnabrechnungen,
     heute,
@@ -526,9 +548,7 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
       abgerufenAm: b.abgerufen_am,
     })),
     tagGebucht,
-    gehaltskontoAbgaenge: alleTx
-      .filter((t) => t.account_iban?.slice(4, 12) === "30020900" && Number(t.amount) < 0 && t.booking_date >= plusTage(heute, -45))
-      .map((t) => ({ datum: t.booking_date, betrag: Number(t.amount) })),
+    festkosten,
     basis: {
       monate,
       tage: tageZwischen(basisVon, basisBis) + 1,
@@ -540,7 +560,6 @@ export async function ladeRohdaten(sb: Sb = createServiceClient()): Promise<LiqR
       bis: basisBis,
       einnahmenDetail: detail(einnahmenDetailMap),
       laufendDetail: detail(laufendDetailMap),
-      gehaltskonto,
       tagesMuster,
     },
     fxAuto,
@@ -785,11 +804,12 @@ export async function ladeKontoVerlauf(
   };
   const ratenMuster = e.ratenLieferanten.map((r) => r.bankMuster.trim().toLowerCase()).filter(Boolean);
   // Gleiche Gruppen wie die Termine der Vorschau, damit Vergangenheit und Plan zusammenpassen
-  const gruppeVon = (t: Pick<Tx, "amount" | "kategorie" | "counterparty_name" | "purpose">): ZahlGruppe | null => {
+  const gruppeVon = (t: Pick<Tx, "account_iban" | "amount" | "kategorie" | "counterparty_name" | "purpose">): ZahlGruppe | null => {
     const k = t.kategorie ?? "";
     if (k === "st_eust") return "einfuhr";
     if (k.startsWith("st_")) return "steuern";
     if (t.amount >= 0) return null;
+    if (!istGeschaeftskonto(t.account_iban) && FIX_KATEGORIEN.includes(k) && !(k === "aus_personal" && istFirma(t))) return "fix";
     if (istAmandaZahlung(t.counterparty_name, t.purpose)) return "amanda";
     const name = (t.counterparty_name ?? "").toLowerCase();
     return ratenMuster.some((m) => name.includes(m)) ? "ebru" : null;
@@ -800,6 +820,8 @@ export async function ladeKontoVerlauf(
     const nr = gruppe === "amanda" || gruppe === "ebru" ? (t.purpose ?? "").match(/AMANDAGRM[\w-]+|EHL\d{6,}/i)?.[0] : null;
     if (gruppe === "amanda") return nr ? `Amanda · ${nr}` : "Amanda";
     if (gruppe === "ebru") return nr ? `Ebru · ${nr}` : `Ebru · ${basis}`;
+    // Festkosten nach Art, nicht nach Person/Kasse (viele Einzelbuchungen am selben Tag)
+    if (gruppe === "fix") return t.kategorie === "aus_personal" ? "Gehälter" : t.kategorie === "aus_miete" ? "Miete" : "Krankenkassen";
     return basis;
   };
   const tx = await selectAll<Pick<Tx, "account_iban" | "booking_date" | "amount" | "kategorie" | "counterparty_name" | "purpose">>((from, to) =>
@@ -810,8 +832,22 @@ export async function ladeKontoVerlauf(
       .order("id", { ascending: true })
       .range(from, to)
   );
+  // Gehälter/Krankenkassen eines Tages zu einer Zeile zusammenfassen (sonst je Person und Kasse eine)
+  const proTag = new Map<string, (typeof tx)[number]>();
+  const zeilen = tx.flatMap((t) => {
+    if (gruppeVon({ ...t, amount: Number(t.amount) }) !== "fix") return [t];
+    const key = `${t.account_iban}|${t.booking_date}|${t.kategorie}`;
+    const alt = proTag.get(key);
+    if (alt) {
+      alt.amount = Math.round((Number(alt.amount) + Number(t.amount)) * 100) / 100;
+      return [];
+    }
+    const neu = { ...t, amount: Number(t.amount) };
+    proTag.set(key, neu);
+    return [neu];
+  });
   return kontoVerlauf(
-    tx.map((t) => {
+    zeilen.map((t) => {
       const betrag = Number(t.amount);
       const gruppe = gruppeVon({ ...t, amount: betrag });
       return {
@@ -824,7 +860,7 @@ export async function ladeKontoVerlauf(
             : gruppe
               ? nameVon(t, gruppe)
               : t.counterparty_name?.trim() || KATEGORIE_BY_KEY[t.kategorie ?? "unklar"]?.label || "Buchung",
-        intern: t.kategorie === "umbuchung",
+        intern: t.kategorie === "umbuchung" || t.kategorie === "umbuchung_gehalt" || t.kategorie === "info",
         gruppe,
       };
     }),

@@ -1170,6 +1170,7 @@ const LIQ_GRUPPEN: Array<{ id: LiqGruppe; name: string; farbe: string }> = [
   { id: "ust", name: "Umsatzsteuer", farbe: "#ef9a0c" },
   { id: "steuer", name: "Übrige Steuern", farbe: "#b9770a" },
   { id: "einfuhr", name: "Einfuhr (EUSt, Zoll)", farbe: "#0fb5ba" },
+  { id: "fix", name: "Gehälter & Miete", farbe: "#2f6bff" },
 ];
 const LIQ_FARBE = Object.fromEntries(LIQ_GRUPPEN.map((g) => [g.id, g.farbe])) as Record<LiqGruppe, string>;
 const LIQ_NAME = Object.fromEntries(LIQ_GRUPPEN.map((g) => [g.id, g.name])) as Record<LiqGruppe, string>;

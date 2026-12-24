@@ -39,7 +39,7 @@ export interface FinanzStart {
     offen: Array<{ label: string; betrag: number; faellig: string; status: UstStatus; detail: UstDetail | null }>;
     offenSumme: number;
   };
-  /** Kontostand (Sparkasse) der letzten 60 Tage + Vorschau. */
+  /** Kontostand (Sparkasse + Gehaltskonto) der letzten 60 Tage + Vorschau. */
   kontoKurve: Array<{ datum: string; ist: number | null; prognose: number | null }>;
   /** Umsatz je Monat (Shop + Salon, inkl. USt nach Erstattungen) mit Shop-Vorjahr. */
   umsatzMonate: Array<{ monat: string; shop: number; salon: number; vorjahr: number | null }>;
@@ -249,8 +249,14 @@ export async function ladeFinanzStart(): Promise<FinanzStart> {
     return teil ? s + teil * (Number(t.amount) < 0 ? 1 : -1) : s;
   }, 0);
   if (lst > 0) posten.push({ label: "Lohnsteuer", monat: r0(proMonat(lst)), gruppe: "gehalt" });
-  for (const x of roh.basis.laufend) {
-    if (aus.has(x.kategorie) || x.kategorie === "umbuchung_gehalt") continue;
+  // Kleine Kosten auf dem Gehaltskonto stehen schon oben → hier nur die übrigen Konten
+  for (const x of (roh.basis.laufendDetail ?? []).filter((d) => d.iban.slice(4, 12) !== "30020900").reduce((m, d) => {
+    const alt = m.find((y) => y.kategorie === d.kategorie);
+    if (alt) alt.summe += d.summe;
+    else m.push({ kategorie: d.kategorie, summe: d.summe });
+    return m;
+  }, [] as Array<{ kategorie: string; summe: number }>)) {
+    if (aus.has(x.kategorie)) continue;
     posten.push({ label: KATEGORIE_BY_KEY[x.kategorie]?.label ?? x.kategorie, monat: r0(proMonat(-x.summe)), gruppe: "betrieb" });
   }
   const fixPosten = posten.filter((x) => x.monat >= 50).sort((a, b) => b.monat - a.monat);

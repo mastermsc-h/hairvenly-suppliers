@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { KATEGORIE_BY_KEY } from "@/lib/bank/kategorien";
-import { AG_FAKTOR, LIQ_DEFAULTS, SZENARIO_STANDARD, VERSAND_FRUEHESTENS_TAGE, bestellTage, flauteAbschnitte, ZOLL_NACH_VERSAND_TAGE, prognose, zahlGruppe, zerlegeRateSchluessel, type Ereignis, type LiqAktion, type LiqEinstellungen, type LiqRohdaten, type LiqSzenario, type HeuteAbgleich, type TagesFlussTag, type VerlaufTag, type ZahlGruppe, istZahlbar } from "@/lib/liquiditaet/rechnung";
+import { AG_FAKTOR, LIQ_DEFAULTS, SZENARIO_STANDARD, VERSAND_FRUEHESTENS_TAGE, bestellTage, fixTermin, flauteAbschnitte, ZOLL_NACH_VERSAND_TAGE, prognose, zahlGruppe, zerlegeRateSchluessel, type Ereignis, type FixArt, type LiqAktion, type LiqEinstellungen, type LiqRohdaten, type LiqSzenario, type HeuteAbgleich, type TagesFlussTag, type VerlaufTag, type ZahlGruppe, istZahlbar } from "@/lib/liquiditaet/rechnung";
 import { SYMBOLE, TerminSymbol, symbolTyp, type SymbolTyp } from "./termin-symbol";
 import { AMPEL_STIL } from "../../orders/liquiditaet-badge";
 import EinfuhrRechnung from "./einfuhr-rechnung";
@@ -50,7 +50,7 @@ type DiagrammTag = {
   buchungen?: VerlaufTag["buchungen"];
   weitere?: number;
   zahlungen?: VerlaufTag["zahlungen"];
-  /** Tagesgenaue Ansicht: Einnahmen + laufende Abgänge dieses Tages. */
+  /** Einnahmen (nach Wochentag) + laufende Kosten dieses Tages. */
   fluss?: TagesFlussTag;
 } & Partial<Record<`${"b" | "g"}_${ZahlGruppe}`, number>>;
 
@@ -60,6 +60,7 @@ const GRUPPEN: Array<{ key: ZahlGruppe; name: string; typ: SymbolTyp }> = [
   { key: "ebru", name: "Ebru / Raten", typ: "manuell" },
   { key: "einfuhr", name: "Einfuhrabgaben", typ: "einfuhr" },
   { key: "steuern", name: "Steuern", typ: "ust" },
+  { key: "fix", name: "Gehälter, Kassen & Miete", typ: "gehalt" },
 ];
 
 /** Offene Lieferantenschulden nach einem Tag (EUR); Einfuhrabgaben nur zur Info, nicht in der Summe. */
@@ -89,7 +90,7 @@ export default function Liquiditaet({
   gespeichert: LiqEinstellungen;
   verbrauch: Verbrauch | null;
   verlauf: VerlaufTag[];
-  vergleich?: VorschauVergleich | { erster: true } | null;
+  vergleich?: VorschauVergleich | { erster: true; neueRechnung?: boolean } | null;
 }) {
   const [e, setE] = useState<LiqEinstellungen>(gespeichert);
   const [saving, setSaving] = useState(false);
@@ -122,15 +123,8 @@ export default function Liquiditaet({
   // Was-wäre-wenn: nur Anzeige, nicht gespeichert (die Ampel an den Bestellungen rechnet ohne)
   const [sz, setSz] = useState<LiqSzenario>(SZENARIO_START);
   const szAktiv = sz.glaetten || sz.nurNoetigstes;
-  // Ansicht: gleichmäßiger Ø (Standard) oder tagesgenau (Einnahmen nach Wochentag, Abgänge an ihren Tagen) — nur Anzeige, im Browser gemerkt
-  const tagesgenau = useSyncExternalStore(ansichtAbo, () => localStorage.getItem(ANSICHT_KEY) === "1", () => false);
-  const ansichtWechseln = (an: boolean) => {
-    setPin(null);
-    localStorage.setItem(ANSICHT_KEY, an ? "1" : "0");
-    window.dispatchEvent(new Event(ANSICHT_KEY));
-  };
-  const p = useMemo(() => prognose(rohMitEntwurf, e, szAktiv ? sz : null, { tagesgenau }), [rohMitEntwurf, e, sz, szAktiv, tagesgenau]);
-  const pOhne = useMemo(() => (szAktiv ? prognose(rohMitEntwurf, e, null, { tagesgenau }) : null), [rohMitEntwurf, e, szAktiv, tagesgenau]);
+  const p = useMemo(() => prognose(rohMitEntwurf, e, szAktiv ? sz : null), [rohMitEntwurf, e, sz, szAktiv]);
+  const pOhne = useMemo(() => (szAktiv ? prognose(rohMitEntwurf, e) : null), [rohMitEntwurf, e, szAktiv]);
   const geaendert = JSON.stringify(e) !== JSON.stringify(gespeichert);
   // Angeklickter Tag im Diagramm + Sprung zum Eintrag darunter
   const [pin, setPin] = useState<{ datum: string; x: number } | null>(null);
@@ -231,9 +225,11 @@ export default function Liquiditaet({
         .filter((x) => x.posten.reduce((s2, z) => s2 - z.betrag, 0) >= 1000),
     [alleTage],
   );
+  // Dazu Gehälter, Krankenkassen, Miete — bei langen Zeiträumen weggelassen, sonst überdecken sie sich
   const steuerMarken = useMemo(() => {
     const m = new Map<string, Ereignis[]>();
-    for (const ev of p.ereignisse) if (ev.art === "steuer") m.set(ev.datum, [...(m.get(ev.datum) ?? []), ev]);
+    const mitFix = p.tage.length <= 200;
+    for (const ev of p.ereignisse) if (ev.art === "steuer" || (mitFix && ev.art === "fix")) m.set(ev.datum, [...(m.get(ev.datum) ?? []), ev]);
     return [...m.entries()];
   }, [p]);
   // Aktions-Eingänge (ein Eintrag pro Tag) im Terminkalender zu einer Zeile zusammenfassen
@@ -241,7 +237,7 @@ export default function Liquiditaet({
   const manuellRaten = p.ereignisse.filter((x) => x.art === "manuell" && !x.unterwegs);
   // Größte Abgänge bis zum Tiefpunkt (für den Warnhinweis)
   const ursachen = useMemo(() => {
-    const NAMEN: Record<string, string> = { lieferant: "Amanda", manuell: "Ebru-Raten", einfuhr: "Einfuhrabgaben", steuer: "Steuern", nachbestellung: "Amanda-Nachbestellungen", einzel: "Geplante Einzelzahlungen" };
+    const NAMEN: Record<string, string> = { lieferant: "Amanda", manuell: "Ebru-Raten", einfuhr: "Einfuhrabgaben", steuer: "Steuern", nachbestellung: "Amanda-Nachbestellungen", einzel: "Geplante Einzelzahlungen", fix: "Gehälter, Krankenkassen, Miete" };
     const sum = new Map<string, number>();
     for (const x of p.ereignisse) {
       if (x.datum > p.tiefpunkt.datum || x.betrag >= 0 || !NAMEN[x.art]) continue;
@@ -261,7 +257,7 @@ export default function Liquiditaet({
     const idx = Number(state.activeTooltipIndex);
     if (!Number.isInteger(idx) || !chartData[idx]) return setPin(null);
     const toleranz = Math.max(2, Math.round(chartData.length / 40));
-    const hatInhalt = (t: DiagrammTag | undefined) => !!t && (t.ev.length > 0 || !!t.buchungen?.length || !!t.fluss?.abgaenge.some((a) => a.betrag <= -GROSSER_ABGANG));
+    const hatInhalt = (t: DiagrammTag | undefined) => !!t && (t.ev.length > 0 || !!t.buchungen?.length);
     let tag = chartData[idx];
     for (let d = 1; !hatInhalt(tag) && d <= toleranz; d++) {
       tag = hatInhalt(chartData[idx + d]) ? chartData[idx + d] : hatInhalt(chartData[idx - d]) ? chartData[idx - d] : tag;
@@ -347,6 +343,18 @@ export default function Liquiditaet({
     setPin(null);
     const res = await saveLiquiditaetEinstellungen({ ...gespeichert, geplanteZahlungen: liste });
     setMsg(res.ok ? { ok: true, text: "Datum der Einzelzahlung gespeichert." } : { ok: false, text: res.error ?? "Fehler beim Speichern" });
+  }
+
+  /** Gehälter/Krankenkassen/Miete auf einen anderen Tag legen — speichert sofort, nur diesen Termin. */
+  async function fixDatum(key: string, datum: string) {
+    const [art, monat] = key.split("|");
+    const termine = { ...e.fixTermine };
+    if (datum === fixTermin(art as FixArt, monat)) delete termine[key];
+    else termine[key] = datum;
+    setE((prev) => ({ ...prev, fixTermine: termine }));
+    setPin(null);
+    const res = await saveLiquiditaetEinstellungen({ ...gespeichert, fixTermine: termine });
+    setMsg(res.ok ? { ok: true, text: "Termin gespeichert." } : { ok: false, text: res.error ?? "Fehler beim Speichern" });
   }
 
   function springeZu(ev: Ereignis) {
@@ -438,7 +446,7 @@ export default function Liquiditaet({
       <div>
         <h1 className="text-xl font-semibold text-neutral-900">Liquidität</h1>
         <p className="text-sm text-neutral-500 mt-1">
-          Vorschau {e.horizontTage} Tage ab {deDate(p.start)} · Kontostand Sparkasse aus Monatsabschluss + Buchungen bis {deDate(roh.saldoStand)} ·
+          Vorschau {e.horizontTage} Tage ab {deDate(p.start)} · Kontostand Sparkasse + Targobank{p.paypal?.eingerechnet ? " + PayPal" : ""}, Buchungen bis {deDate(roh.saldoStand)} ·
           Basis Ø {roh.basis.monate.length ? roh.basis.monate.map(monatLabel).join(", ") : "letzte 30 Tage"}
         </p>
       </div>
@@ -517,14 +525,13 @@ export default function Liquiditaet({
       {roh.bankSalden.filter((b) => b.iban.slice(4, 12) === "30020900").map((b) => (
         <div key={b.iban} className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-neutral-200 bg-white px-4 py-2 text-sm">
           <span className="text-neutral-600">
-            Gehaltskonto Targobank …{b.iban.slice(-4)} <span className="text-xs text-neutral-400">(für Gehälter, Krankenkassen, Miete — zählt nicht zum Kontostand)</span>
-            {p.gehaltVoraus && p.gehaltVoraus.gekuerzt >= 1 && (
-              <span className="block text-xs text-neutral-500">
-                Die nächsten geplanten Überträge sind deshalb um {eur(p.gehaltVoraus.gekuerzt)} gekürzt
-                {p.gehaltVoraus.bezahltVoraus >= 1 ? ` (davon ${eur(p.gehaltVoraus.bezahltVoraus)} schon bezahlt)` : ""}
-                {p.gehaltVoraus.naechster ? ` · nächster nötiger Übertrag ≈ ${eur(-p.gehaltVoraus.naechster.betrag)} am ${deDate(p.gehaltVoraus.naechster.datum)}` : ""}
+            Gehaltskonto Targobank …{b.iban.slice(-4)} <span className="text-xs text-neutral-400">(zählt zum Kontostand — Überträge dorthin ändern die Kurve nicht)</span>
+            {p.gehaltskonto?.termine.map((t, i, alle) => (
+              <span key={t.datum} className="block text-xs text-neutral-500">
+                {deDate(t.datum)}: {eur(t.betrag)} gehen dort ab —{" "}
+                {t.fehlt >= 1 ? <b className="font-medium text-amber-700">bis dahin {alle.slice(0, i).some((x) => x.fehlt >= 1) ? "weitere " : ""}{eur(t.fehlt)} überweisen</b> : <span className="text-emerald-700">Guthaben reicht</span>}
               </span>
-            )}
+            ))}
           </span>
           <span className="font-semibold tabular-nums">{eur(b.saldo)} <span className="text-xs font-normal text-neutral-400">Stand {deDate(b.stand)}</span></span>
         </div>
@@ -561,21 +568,6 @@ export default function Liquiditaet({
             {fensterBis >= p.start && <span className="ml-2 inline-flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-blue-600" /> Vorschau</span>}
           </span>
           <span className="flex items-center gap-1">
-            <span
-              className="mr-1 flex items-center rounded-md border border-neutral-200 p-0.5"
-              title="Ø gleichmäßig: jeden Tag dieselben Ø-Einnahmen minus Ø-Abgänge. Tagesgenau: Einnahmen nach Wochentag, Gehälter, Kredit & Co. an den Tagen, an denen sie wirklich abgehen."
-            >
-              {([[false, "Ø gleichmäßig"], [true, "Tagesgenau"]] as const).map(([an, name]) => (
-                <button
-                  key={name}
-                  onClick={() => ansichtWechseln(an)}
-                  aria-pressed={tagesgenau === an}
-                  className={`rounded px-1.5 py-0.5 text-xs font-medium ${tagesgenau === an ? "bg-blue-600 text-white" : "text-neutral-600 hover:bg-neutral-100"}`}
-                >
-                  {name}
-                </button>
-              ))}
-            </span>
             <span className="mr-1 flex items-center rounded-md border border-neutral-200 p-0.5" title="Wie weit die Vorschau in die Zukunft rechnet">
               {HORIZONTE.map((h) => (
                 <button
@@ -892,12 +884,13 @@ export default function Liquiditaet({
               onSchliessen={() => setPin(null)}
               onWaehlen={springeZu}
               onEinzelDatum={einzelDatum}
+              onFixDatum={fixDatum}
             />
           )}
         </div>
         {zeigen.length > 0 && <ZahlungsListe zeilen={zahlListe} zeigen={zeigen} von={fensterVon} bis={fensterBis} onWaehlen={springeZu} />}
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-neutral-500">
-          {(["ust", "lst", "est", "gewst", "einfuhr", "lieferant", "manuell", "aktion", ...(p.ereignisse.some((x) => x.art === "einzel") ? ["einzel"] : [])] as SymbolTyp[]).map((t) => (
+          {(["ust", "lst", "est", "gewst", "einfuhr", "lieferant", "manuell", "aktion", "gehalt", "kk", "miete", ...(p.ereignisse.some((x) => x.art === "einzel") ? ["einzel"] : [])] as SymbolTyp[]).map((t) => (
             <span key={t} className="inline-flex items-center gap-1">
               <TerminSymbol typ={t} /> {SYMBOLE[t].name}
             </span>
@@ -905,12 +898,11 @@ export default function Liquiditaet({
           <span className="inline-flex items-center gap-1"><span className="font-semibold">≈</span> = Schätzung</span>
         </div>
         <p className="mt-2 text-xs text-neutral-500">
-          {tagesgenau
-            ? "Tagesgenau: Einnahmen nach Wochentag (am Wochenende bucht die Bank nichts, montags mehr), laufende Abgänge an den Tagen im Monat, an denen sie in den letzten Monaten abgingen (Gehälter, Krankenkassen und Miete an ihren Abgangstagen auf der Targobank, Ende/Anfang des Monats) — Summe wie beim Ø, nur das Wann ist echt. "
-            : "Täglich: + Ø Einnahmen − Ø laufende Abgänge. "}
+          Täglich: + Einnahmen (am Wochenende bucht die Bank nichts, montags mehr) − laufende Kosten wie Versand, Material, Software ({eur(-p.laufendProTag)} pro Tag).
+          Gehälter, Krankenkassen und Miete gehen an ihrem Termin ab (Gehälter ab dem 27.) — Tag anklicken, um das Datum zu ändern.{" "}
           Stufen = Lieferantenzahlungen, Einfuhrabgaben und Steuertermine; die Marken oben zeigen,
-          wann welche Steuer abgeht (Maus darüber für Details). Ein Klick auf einen Termin im Diagramm hält die Liste fest, von dort springst du zum Eintrag.
-          Mit dem Pfeil nach links siehst du die Vergangenheit: echter Kontostand der Sparkasse am Tagesende{verlauf[0] ? ` ab ${deDate(verlauf[0].datum)}` : ""}, ohne PayPal.
+          wann Steuern, Gehälter, Krankenkassen und Miete abgehen (Maus darüber für Details). Ein Klick auf einen Termin im Diagramm hält die Liste fest, von dort springst du zum Eintrag.
+          Mit dem Pfeil nach links siehst du die Vergangenheit: echter Kontostand (Sparkasse + Targobank) am Tagesende{verlauf[0] ? ` ab ${deDate(verlauf[0].datum)}` : ""}, ohne PayPal.
           Die lila gestrichelte Linie ab dem angeklickten Tag zeigt die danach noch offenen Lieferantenschulden (Amanda + Ebru/Raten inkl. ≈ Ware in Produktion, ohne künftige Nachbestellungen).
         </p>
       </Card>
@@ -1105,7 +1097,7 @@ export default function Liquiditaet({
             const weg = e.ausgeblendeteKategorien.includes(l.kategorie);
             return (
               <label key={l.kategorie} className="flex items-center justify-between gap-2 text-sm py-0.5 cursor-pointer">
-                <span className={weg ? "text-neutral-400 line-through" : "text-neutral-700"}>{KATEGORIE_BY_KEY[l.kategorie]?.label ?? l.kategorie}</span>
+                <span className={weg ? "text-neutral-400 line-through" : "text-neutral-700"}>{roh.festkosten && l.kategorie === "aus_personal" ? "Personal – Firmenrechnungen (z. B. Wellpass)" : KATEGORIE_BY_KEY[l.kategorie]?.label ?? l.kategorie}</span>
                 <span className="flex items-center gap-2">
                   <span className={`tabular-nums ${weg ? "text-neutral-400 line-through" : ""}`}>{eur((-l.summe / roh.basis.tage) * (365 / 12))}</span>
                   <input
@@ -1125,8 +1117,8 @@ export default function Liquiditaet({
             );
           })}
           <p className="mt-3 text-xs text-neutral-500">
-            Aus den <Link href="/finances/bank" className="underline">Kontoumsätzen</Link> (Sparkasse). Der Übertrag aufs Targobank-Gehaltskonto deckt Gehälter, Miete,
-            Krankenkassen und Versicherungen ab. Wareneinkauf und Steuern laufen oben einzeln.
+            Aus den <Link href="/finances/bank" className="underline">Kontoumsätzen</Link> (alle Konten). Gehälter, Krankenkassen und Miete stehen nicht hier, sondern
+            mit Termin im Chart — genau wie Wareneinkauf und Steuern.
           </p>
         </Card>
 
@@ -1341,7 +1333,7 @@ export default function Liquiditaet({
           )}
         </div>
         <EinmaligeKosten liste={e.einmaligeKosten ?? []} monate={roh.basis.monate} onChange={(l) => set("einmaligeKosten", l)} />
-        <PersonalAenderungen liste={e.personalAenderungen ?? []} p={p} onChange={(l) => set("personalAenderungen", l)} />
+        <PersonalAenderungen liste={e.personalAenderungen ?? []} onChange={(l) => set("personalAenderungen", l)} />
         <GeplanteZahlungen liste={e.geplanteZahlungen ?? []} start={p.start} onChange={(l) => set("geplanteZahlungen", l)} zeileCls={zeileCls} />
         <div className="mt-4 flex items-center gap-3">
           <button
@@ -1352,7 +1344,7 @@ export default function Liquiditaet({
             {saving ? <Loader2 size={14} className="animate-spin" /> : msg?.ok ? <Check size={14} /> : null}
             Speichern
           </button>
-          <button onClick={() => setE({ ...LIQ_DEFAULTS, aktion: e.aktion, weitereAktionen: e.weitereAktionen, steuerNachzahlungen: e.steuerNachzahlungen, einmaligeKosten: e.einmaligeKosten, personalAenderungen: e.personalAenderungen, geplanteZahlungen: e.geplanteZahlungen })} className="text-sm text-neutral-500 hover:text-neutral-900">Standardwerte</button>
+          <button onClick={() => setE({ ...LIQ_DEFAULTS, aktion: e.aktion, weitereAktionen: e.weitereAktionen, steuerNachzahlungen: e.steuerNachzahlungen, einmaligeKosten: e.einmaligeKosten, personalAenderungen: e.personalAenderungen, geplanteZahlungen: e.geplanteZahlungen, fixTermine: e.fixTermine })} className="text-sm text-neutral-500 hover:text-neutral-900">Standardwerte</button>
           {geaendert && !saving && <span className="text-xs text-amber-700">Vorschau zeigt ungespeicherte Annahmen</span>}
           {msg && <span className={`text-xs ${msg.ok ? "text-emerald-700" : "text-red-700"}`}>{msg.text}</span>}
         </div>
@@ -1620,10 +1612,10 @@ function SchuldenAbbauKarte({ roh, e, sz }: { roh: LiqRohdaten; e: LiqEinstellun
 }
 
 /** „Seit … geändert“: Vergleich mit dem letzten gespeicherten Stand der Vorschau (vor heute). */
-function VergleichBox({ v }: { v: VorschauVergleich | { erster: true } }) {
+function VergleichBox({ v }: { v: VorschauVergleich | { erster: true; neueRechnung?: boolean } }) {
   const [offen, setOffen] = useState(false);
   if ("erster" in v) {
-    return <div className="rounded-xl border border-neutral-200 bg-white px-4 py-2 text-xs text-neutral-500">Ab morgen steht hier, was sich seit heute an der Vorschau geändert hat — und warum.</div>;
+    return <div className="rounded-xl border border-neutral-200 bg-white px-4 py-2 text-xs text-neutral-500">{v.neueRechnung ? "Neue Rechnung: Das Gehaltskonto zählt jetzt mit, Gehälter, Krankenkassen und Miete gehen am Termin ab — mit früheren Ständen nicht vergleichbar. " : ""}Ab morgen steht hier, was sich seit heute an der Vorschau geändert hat — und warum.</div>;
   }
   const d = v.tiefpunkt.neu.saldo - v.tiefpunkt.alt.saldo;
   const mitBetrag = v.punkte.filter((x) => x.eur !== null);
@@ -1743,17 +1735,17 @@ function GeplanteZahlungen({ liste, start, onChange, zeileCls }: { liste: LiqEin
   );
 }
 
-function PersonalAenderungen({ liste, p, onChange }: { liste: LiqEinstellungen["personalAenderungen"]; p: ReturnType<typeof prognose>; onChange: (l: LiqEinstellungen["personalAenderungen"]) => void }) {
+function PersonalAenderungen({ liste, onChange }: { liste: LiqEinstellungen["personalAenderungen"]; onChange: (l: LiqEinstellungen["personalAenderungen"]) => void }) {
   const set = (i: number, patch: Partial<LiqEinstellungen["personalAenderungen"][number]>) => onChange(liste.map((k, j) => (j === i ? { ...k, ...patch } : k)));
   const inp = "rounded-lg border border-neutral-300 px-2 py-1 text-sm";
   return (
     <div className="mt-4 border-t border-neutral-100 pt-3">
       <div className="text-xs font-medium text-neutral-600">
-        Gehaltsänderungen (Brutto pro Monat: + Erhöhung / Neueinstellung, − Kündigung) — ändern die laufenden Abgänge ab dem Tag um Brutto × {AG_FAKTOR.toLocaleString("de-DE")} (Arbeitgeberkosten)
+        Gehaltsänderungen (Brutto pro Monat: + Erhöhung / Neueinstellung, − Kündigung) — ändern Gehälter und Krankenkassen ab dem Tag um Brutto × {AG_FAKTOR.toLocaleString("de-DE")} (Arbeitgeberkosten). Steckt die Änderung schon in einer Lohnabrechnung, zählt die Abrechnung.
       </div>
       <div className="mt-2 space-y-1.5">
         {liste.map((k, i) => {
-          const z = p.personal?.find((x) => x.ab === k.ab && x.bruttoMonat === k.bruttoMonat);
+          const kosten = k.bruttoMonat * AG_FAKTOR;
           return (
             <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
               <span className="text-xs text-neutral-500">ab</span>
@@ -1761,11 +1753,7 @@ function PersonalAenderungen({ liste, p, onChange }: { liste: LiqEinstellungen["
               <input type="number" step={100} value={k.bruttoMonat} onChange={(ev) => set(i, { bruttoMonat: Number(ev.target.value) || 0 })} className={`${inp} w-28`} />
               <span className="text-neutral-500">€ brutto/Monat</span>
               <input value={k.notiz} placeholder="wer / was" onChange={(ev) => set(i, { notiz: ev.target.value })} className={`${inp} flex-1 min-w-32`} />
-              {z && (
-                <span className="text-xs text-neutral-500">
-                  = {z.kostenMonat <= 0 ? "+" : "−"}{eur(Math.abs(z.kostenMonat))} Kosten/Monat{z.imBasis > 0 ? ` (${Math.round(z.imBasis * 100)} % schon im Ø)` : ""}
-                </span>
-              )}
+              {k.bruttoMonat !== 0 && <span className="text-xs text-neutral-500">= {kosten > 0 ? "+" : "−"}{eur(Math.abs(kosten))} Kosten/Monat</span>}
               <button onClick={() => onChange(liste.filter((_, j) => j !== i))} className="text-xs text-neutral-500 underline decoration-dotted underline-offset-2 hover:text-red-700">entfernen</button>
             </div>
           );
@@ -2248,27 +2236,12 @@ function ZahlungsListe({ zeilen, zeigen, von, bis, onWaehlen }: { zeilen: ZahlZe
   );
 }
 
-/** Größte Buchungen eines vergangenen Tages. */
-const ANSICHT_KEY = "liq-tagesgenau";
-const ansichtAbo = (cb: () => void) => {
-  window.addEventListener(ANSICHT_KEY, cb);
-  window.addEventListener("storage", cb);
-  return () => {
-    window.removeEventListener(ANSICHT_KEY, cb);
-    window.removeEventListener("storage", cb);
-  };
-};
-
-/** Ab diesem Betrag steht ein laufender Abgang einzeln in der Tagesliste (tagesgenaue Ansicht). */
-const GROSSER_ABGANG = 500;
-
-/** Tagesgenaue Ansicht: Einnahmen des Tages + laufende Abgänge (große einzeln, kleine zusammengefasst). */
+/** Geschätzter Tag: Einnahmen nach Wochentag, laufende Kosten im Ø. */
 function TagesFluss({ f }: { f: TagesFlussTag }) {
-  const gross = f.abgaenge.filter((a) => a.betrag <= -GROSSER_ABGANG);
-  const klein = f.abgaenge.filter((a) => a.betrag > -GROSSER_ABGANG).reduce((s, a) => s + a.betrag, 0);
+  const kosten = f.abgaenge.reduce((s, a) => s + a.betrag, 0);
   return (
     <div className="space-y-0.5 border-t border-neutral-100 pt-1 text-neutral-600">
-      <div className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">Laufend (geschätzt nach Muster)</div>
+      <div className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">Laufend (geschätzt)</div>
       <div><span className="tabular-nums font-medium text-emerald-700">+{eur(f.einnahmen)}</span> Einnahmen{f.einnahmen < 1 ? " (Wochenende — Bank bucht nicht)" : f.korrektur ? " (normal)" : ""}</div>
       {!!f.korrektur && Math.abs(f.korrektur) >= 1 && (
         <div className="text-amber-800">
@@ -2276,38 +2249,26 @@ function TagesFluss({ f }: { f: TagesFlussTag }) {
           <span className="text-neutral-500"> → Einnahmen netto {eur(f.einnahmen + f.korrektur)}</span>
         </div>
       )}
-      {gross.map((a) => (
-        <div key={a.kategorie}>
-          <span className="tabular-nums font-medium text-neutral-900">−{eur(-a.betrag)}</span>{" "}
-          {a.kategorie === "umbuchung_gehalt" ? "Gehälter, Krankenkassen, Miete (über Targobank)" : KATEGORIE_BY_KEY[a.kategorie]?.label ?? a.kategorie}
-        </div>
-      ))}
-      {klein < -1 && <div><span className="tabular-nums font-medium text-neutral-900">−{eur(-klein)}</span> kleinere laufende Abgänge</div>}
+      {kosten < -1 && <div><span className="tabular-nums font-medium text-neutral-900">−{eur(-kosten)}</span> laufende Kosten (Ø Versand, Material, Software …)</div>}
     </div>
   );
 }
 
 /** Heute: nur was zusätzlich zum schon Gebuchten noch erwartet wird. */
 function TagesRest({ h }: { h: HeuteAbgleich }) {
-  const gross = h.abgaengeRest.filter((a) => a.betrag <= -GROSSER_ABGANG || a.kategorie === "laufend");
-  const klein = h.abgaengeRest.filter((a) => !gross.includes(a)).reduce((s, a) => s + a.betrag, 0);
+  const kosten = h.abgaengeRest.reduce((s, a) => s + a.betrag, 0);
   return (
     <div className="space-y-0.5 border-t border-neutral-100 pt-1 text-neutral-600">
       <div className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">Heute noch erwartet (geschätzt)</div>
       {h.eingaengeDurch
         ? <div>{h.einnahmenGebucht > 0 ? `Eingänge sind da (${eur(h.einnahmenGebucht)})` : "Heute keine Eingänge"} — keine weiteren geschätzt</div>
         : <div><span className="tabular-nums font-medium text-emerald-700">+{eur(h.einnahmenRest)}</span> Einnahmen</div>}
-      {gross.map((a) => (
-        <div key={a.kategorie}>
-          <span className="tabular-nums font-medium text-neutral-900">−{eur(-a.betrag)}</span>{" "}
-          {a.kategorie === "laufend" ? "laufende Abgänge (Ø)" : a.kategorie === "umbuchung_gehalt" ? "Gehälter, Krankenkassen, Miete (über Targobank)" : KATEGORIE_BY_KEY[a.kategorie]?.label ?? a.kategorie}
-        </div>
-      ))}
-      {klein < -1 && <div><span className="tabular-nums font-medium text-neutral-900">−{eur(-klein)}</span> kleinere laufende Abgänge</div>}
+      {kosten < -1 && <div><span className="tabular-nums font-medium text-neutral-900">−{eur(-kosten)}</span> laufende Kosten (Ø)</div>}
     </div>
   );
 }
 
+/** Größte Buchungen eines vergangenen Tages. */
 function TagesBuchungen({ tag }: { tag: DiagrammTag }) {
   if (!tag.buchungen?.length) return null;
   // Erster Vorschau-Tag (heute): diese Buchungen sind schon passiert und stecken im Startstand — nicht nochmal abgezogen
@@ -2340,6 +2301,7 @@ function TagPopup({
   onSchliessen,
   onWaehlen,
   onEinzelDatum,
+  onFixDatum,
 }: {
   datum: string;
   saldo: number;
@@ -2348,6 +2310,8 @@ function TagPopup({
   schulden: Schulden | null;
   /** Geplante Einzelzahlung auf einen anderen Tag legen (speichert sofort). */
   onEinzelDatum?: (index: number, datum: string) => void;
+  /** Gehälter/Krankenkassen/Miete auf einen anderen Tag legen (speichert sofort). */
+  onFixDatum?: (key: string, datum: string) => void;
   /** Ratenlieferanten: Ware in Produktion ohne Rechnung (USD) — noch nicht in den Schulden. */
   kommendUsd?: Record<string, number>;
   x: number;
@@ -2381,7 +2345,7 @@ function TagPopup({
           <div className="px-1 pt-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">Noch geplant · bis Tagesende abgezogen</div>
         )}
         {ereignisse.map((x2, i) =>
-          x2.art === "einzel" && x2.einzelIndex !== undefined && onEinzelDatum ? (
+          (x2.art === "einzel" && x2.einzelIndex !== undefined && onEinzelDatum) || (x2.art === "fix" && x2.fixKey && onFixDatum) ? (
             <div key={i} className="flex w-full items-start gap-1.5 rounded-md px-1 py-1 text-left text-neutral-600">
               <TerminSymbol typ={symbolTyp(x2)} schaetzung={x2.schaetzung} />
               <span className="min-w-0 flex-1">
@@ -2389,6 +2353,7 @@ function TagPopup({
                   {x2.betrag < 0 ? "−" : "+"}{eur(Math.abs(x2.betrag))}
                 </span>{" "}
                 {x2.label}
+                {x2.verschoben && <span className="ml-1 font-medium text-amber-700">verschoben</span>}
                 <span className="mt-1 flex items-center gap-1.5">
                   <span className="text-neutral-500">Datum:</span>
                   <input
@@ -2396,13 +2361,16 @@ function TagPopup({
                     defaultValue={x2.datum}
                     onChange={(ev) => {
                       const v = ev.target.value;
-                      if (/^\d{4}-\d{2}-\d{2}$/.test(v) && v !== x2.datum) onEinzelDatum(x2.einzelIndex!, v);
+                      if (/^\d{4}-\d{2}-\d{2}$/.test(v) && v !== x2.datum) {
+                        if (x2.art === "fix") onFixDatum?.(x2.fixKey!, v);
+                        else onEinzelDatum?.(x2.einzelIndex!, v);
+                      }
                     }}
                     className="rounded border border-neutral-300 px-1 py-0.5 text-xs"
-                    aria-label="Datum der Einzelzahlung"
+                    aria-label="Datum der Zahlung"
                   />
                   <button onClick={() => onWaehlen(x2)} className="text-neutral-500 underline decoration-dotted underline-offset-2 hover:text-neutral-900">
-                    in den Annahmen
+                    {x2.art === "fix" ? "zum Eintrag" : "in den Annahmen"}
                   </button>
                 </span>
               </span>

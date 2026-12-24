@@ -4,11 +4,10 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowDownRight, Info, Landmark, PiggyBank, TrendingDown, TrendingUp, X, type LucideIcon } from "lucide-react";
 import { KATEGORIE_BY_KEY } from "@/lib/bank/kategorien";
 import { kontoZweck } from "@/lib/bank/konten";
-import { flauteAbschnitte, personalKorrektur, type LiqEinstellungen, type LiqRohdaten, type PrognoseErgebnis } from "@/lib/liquiditaet/rechnung";
+import { flauteAbschnitte, PERSONAL_PLAN, type LiqEinstellungen, type LiqRohdaten, type PrognoseErgebnis } from "@/lib/liquiditaet/rechnung";
 
 /** Die fünf Kennzahlen oben auf der Liquiditätsseite — jede mit (i): Klick öffnet die Herleitung. */
 
-const GEHALTSKONTO_BLZ = "30020900";
 const MONAT = 365 / 12;
 const MONATE = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
@@ -36,16 +35,14 @@ export default function Kennzahlen({
   e: LiqEinstellungen;
 }) {
   const [offen, setOffen] = useState<string | null>(null);
-  const laufendMonat = p.laufendProTag * MONAT;
-  const freiProTag = p.einnahmenProTag + p.laufendProTag;
+  // „Frei“ und „laufende Abgänge“ zeigen ALLE Kosten — im Chart gehen Gehälter, Krankenkassen und Miete am Termin ab
+  const kostenProTag = p.laufendProTag + p.fixProTag;
+  const freiProTag = p.einnahmenProTag + kostenProTag;
   const tiefTon: Ton = p.tiefpunkt.saldo < 0 ? "red" : p.tiefpunkt.saldo < e.puffer ? "amber" : "green";
   // Läuft gerade eine Flaute nach der Aktion (z. B. Dezember nach Black Friday)? Dann landet weniger pro Tag in der Kurve.
   const ende = p.tage.at(-1)?.datum ?? p.start;
   const flaute = flauteAbschnitte(e, p.start, ende);
   const jetzt = flaute.find((f) => f.von <= p.start && f.bis >= p.start) ?? null;
-  // Gehaltsänderungen: laufende Abgänge je Zeitraum (Stufen ab jedem Änderungstag)
-  const stufen = personalStufen(p);
-  const letzteStufe = stufen.filter((x) => x.ab > p.start).at(-1) ?? null;
   const jetztZeile = (betrag: number) =>
     jetzt && (
       <span className="mt-0.5 block font-medium text-amber-700">
@@ -56,7 +53,7 @@ export default function Kennzahlen({
   const kacheln: Array<{ key: string; label: string; icon: LucideIcon; value: string; sub: ReactNode; ton: Ton; titel: string; info: ReactNode }> = [
     {
       key: "konto",
-      label: p.paypal?.eingerechnet ? "Sparkasse + PayPal" : "Kontostand Sparkasse",
+      label: "Alle Konten",
       icon: Landmark,
       value: eur(p.startSaldoGesamt),
       ton: "neutral",
@@ -68,6 +65,7 @@ export default function Kennzahlen({
               {kontoZweck(k.iban) && <span className="block text-[10px] text-neutral-400">{kontoZweck(k.iban)}</span>}
             </span>
           ))}
+          {p.paypal?.eingerechnet && <span className="inline-block">PayPal {eur(p.paypal.saldo)}</span>}
         </span>
       ),
       titel: "Woher der Startstand kommt",
@@ -93,17 +91,13 @@ export default function Kennzahlen({
       key: "laufend",
       label: "Ø laufende Abgänge",
       icon: TrendingDown,
-      value: eur(-laufendMonat),
+      value: eur(-kostenProTag * MONAT),
       ton: "neutral",
       sub: (
         <>
           pro Monat (ohne Ware &amp; Steuern)
           {p.laufendEinmalig > 0 && <span className="block">ohne Einmaliges ({eur(p.laufendEinmalig)})</span>}
-          {letzteStufe && (
-            <span className="mt-0.5 block font-medium text-sky-700">
-              ab {deDate(letzteStufe.ab)}: {eur(-letzteStufe.laufendMonat)} (Gehälter)
-            </span>
-          )}
+          {p.fixProTag < 0 && <span className="block">davon {eur(-p.fixProTag * MONAT)} Gehälter, Krankenkassen, Miete</span>}
         </>
       ),
       titel: "Wie sich die laufenden Abgänge zusammensetzen",
@@ -118,11 +112,11 @@ export default function Kennzahlen({
       sub: (
         <>
           vor Lieferanten &amp; Steuern
-          {jetzt && jetztZeile(p.einnahmenProTag * jetzt.faktor + p.laufendProTag)}
+          {jetzt && jetztZeile(p.einnahmenProTag * jetzt.faktor + kostenProTag)}
         </>
       ),
       titel: "Was jeden Tag übrig bleibt — und wofür es gebraucht wird",
-      info: <FreiInfo p={p} zeitraeume={flaute} roh={roh} e={e} />,
+      info: <FreiInfo p={p} zeitraeume={flaute} />,
     },
     {
       key: "tief",
@@ -132,7 +126,7 @@ export default function Kennzahlen({
       ton: tiefTon,
       sub: deDate(p.tiefpunkt.datum),
       titel: `Wie der Tiefpunkt am ${deDate(p.tiefpunkt.datum)} zustande kommt`,
-      info: <TiefpunktInfo p={p} e={e} roh={roh} />,
+      info: <TiefpunktInfo p={p} e={e} />,
     },
   ];
   const aktiv = kacheln.find((k) => k.key === offen);
@@ -205,21 +199,6 @@ function InfoFenster({ titel, label, wert, ton, icon: Icon, onClose, children }:
   );
 }
 
-/** Laufende Abgänge pro Monat je Stufe: Ø + Gehaltsänderungen, die ab dem Tag gelten (ohne den Teil, der schon im Ø steckt). */
-function personalStufen(p: PrognoseErgebnis): Array<{ ab: string; laufendMonat: number; zeilen: NonNullable<PrognoseErgebnis["personal"]> }> {
-  const zeilen = p.personal ?? [];
-  const tage = [...new Set(zeilen.map((z) => (z.ab < p.start ? p.start : z.ab)))].sort();
-  return tage.map((ab) => {
-    const gilt = zeilen.filter((z) => (z.ab < p.start ? p.start : z.ab) <= ab);
-    return { ab, laufendMonat: p.laufendProTag * MONAT + gilt.reduce((s, z) => s + z.kostenMonat * (1 - z.imBasis), 0), zeilen: gilt };
-  });
-}
-
-/** Summe der Gehaltsänderungen vom Start bis einschließlich `bis`. */
-function personalBis(roh: LiqRohdaten, e: LiqEinstellungen, p: PrognoseErgebnis, bis: string): number {
-  return [...personalKorrektur(roh, e, p.start, bis).proTag.values()].reduce((s, x) => s + x, 0);
-}
-
 // ── Bausteine ──
 
 function Abschnitt({ titel, children }: { titel: string; children: ReactNode }) {
@@ -269,7 +248,7 @@ const kontenText = (konten: Array<{ iban: string; summe: number }>, f: (n: numbe
 // ── Inhalte ──
 
 function KontoInfo({ roh, p }: { roh: LiqRohdaten; p: PrognoseErgebnis }) {
-  const gehalt = roh.bankSalden.find((b) => b.iban.slice(4, 12) === GEHALTSKONTO_BLZ);
+  const unterwegs = roh.festkosten?.unterwegs ?? 0;
   return (
     <>
       <Abschnitt titel="Konten in der Vorschau">
@@ -279,11 +258,12 @@ function KontoInfo({ roh, p }: { roh: LiqRohdaten; p: PrognoseErgebnis }) {
             <Z
               key={k.iban}
               l={kontoName(k.iban)}
-              sub={`Monatsabschluss ${deDate(k.anker)} + alle Buchungen danach${bank ? ` · Bank meldet ${eur(bank.saldo)} (${deDate(bank.stand)})` : ""}`}
+              sub={k.vonBank ? `Kontostand laut Bank (${deDate(k.anker)})` : `Monatsabschluss ${deDate(k.anker)} + alle Buchungen danach${bank ? ` · Bank meldet ${eur(bank.saldo)} (${deDate(bank.stand)})` : ""}`}
               r={eur(k.saldo)}
             />
           );
         })}
+        {unterwegs >= 1 && <Z l="Übertrag unterwegs" sub="von der Sparkasse abgebucht, auf der Targobank noch nicht gutgeschrieben" r={eur(unterwegs)} />}
         {p.paypal && (
           <Z
             l="PayPal-Guthaben"
@@ -293,15 +273,10 @@ function KontoInfo({ roh, p }: { roh: LiqRohdaten; p: PrognoseErgebnis }) {
         )}
         <Z stark l="Startstand der Vorschau" r={eur(p.startSaldoGesamt)} />
       </Abschnitt>
-      {gehalt && (
-        <Abschnitt titel="Nicht enthalten">
-          <Z l={`Gehaltskonto Targobank …${gehalt.iban.slice(-4)}`} sub={`Stand ${deDate(gehalt.stand)}`} r={<span className="text-neutral-400">{eur(gehalt.saldo)}</span>} />
-          <Hinweis>
-            Von dort gehen Gehälter, Miete und Krankenkassen ab. Das Geld dafür kommt per Übertrag von der Sparkasse — dieser Übertrag steckt
-            in den laufenden Abgängen. Würde das Gehaltskonto mitzählen, wäre alles doppelt abgezogen.
-          </Hinweis>
-        </Abschnitt>
-      )}
+      <Hinweis>
+        Das Gehaltskonto (Targobank) zählt mit. Ein Übertrag von der Sparkasse dorthin ändert den Kontostand deshalb nicht — erst wenn Gehälter,
+        Krankenkassen oder Miete abgebucht werden, sinkt er.
+      </Hinweis>
       <Hinweis>Buchungen bis {deDate(roh.saldoStand)} sind eingerechnet. Was heute noch dazukommt, steht ab morgen im Startstand.</Hinweis>
     </>
   );
@@ -356,52 +331,50 @@ function LaufendInfo({ roh, p, e }: { roh: LiqRohdaten; p: PrognoseErgebnis; e: 
   const aktiv = gruppen.filter((g) => !aus.has(g.kategorie));
   const weg = gruppen.filter((g) => aus.has(g.kategorie));
   const einmaligMonat = (p.laufendEinmalig / tage) * MONAT;
-  const gehalt = roh.basis.gehaltskonto;
-  const ueberGehalt = aktiv.find((g) => g.kategorie === "umbuchung_gehalt");
   return (
     <>
-      <Abschnitt titel={`Ø pro Monat · ${basisText(roh)}`}>
+      <Abschnitt titel={`Ø pro Monat · ${basisText(roh)} — jeden Tag gleich im Chart`}>
         {aktiv.map((g) => (
           <Z
             key={g.kategorie}
-            l={katLabel(g.kategorie)}
+            l={roh.festkosten && g.kategorie === "aus_personal" ? "Personal – Firmenrechnungen (z. B. Wellpass)" : katLabel(g.kategorie)}
             sub={g.konten[0]?.iban ? `ab ${kontenText(g.konten, (n) => eur(proMonat(n)))}` : undefined}
             r={eur(proMonat(g.summe))}
           />
         ))}
-        {p.laufendEinmalig > 0 && <Z l="Einmaliges herausgerechnet" sub={(e.einmaligeKosten ?? []).filter((k) => roh.basis.monate.includes(k.monat)).map((k) => `${k.notiz || "einmalig"} (${monatLabel(k.monat)}, ${eur(k.betrag)})`).join(" · ")} r={`− ${eur(einmaligMonat)}`} ton="plus" />}
-        <Z stark l="Ø laufende Abgänge" sub={`= ${eur(-p.laufendProTag)} pro Tag`} r={eur(-p.laufendProTag * MONAT)} />
+        {p.laufendEinmalig > 0 && <Z l="Einmaliges herausgerechnet" sub={(e.einmaligeKosten ?? []).filter((k) => roh.basis.monate.includes(k.monat) && !(roh.festkosten && PERSONAL_PLAN.test(k.notiz ?? ""))).map((k) => `${k.notiz || "einmalig"} (${monatLabel(k.monat)}, ${eur(k.betrag)})`).join(" · ")} r={`− ${eur(einmaligMonat)}`} ton="plus" />}
+        <Z stark l="Summe ohne Gehälter & Miete" sub={`= ${eur(-p.laufendProTag)} pro Tag`} r={eur(-p.laufendProTag * MONAT)} />
       </Abschnitt>
-      {(p.personal?.length ?? 0) > 0 && (
-        <Abschnitt titel="Gehaltsänderungen (Arbeitgeberkosten = Brutto × 1,21)">
-          {(p.personal ?? []).map((z, i) => (
-            <Z
-              key={i}
-              l={`${z.notiz || "Gehalt"} · ab ${deDate(z.ab)}`}
-              sub={`${z.bruttoMonat > 0 ? "+" : "−"}${eur(Math.abs(z.bruttoMonat))} brutto${z.imBasis > 0 ? ` · ${Math.round(z.imBasis * 100)} % stecken schon im Ø` : ""}`}
-              r={`${z.kostenMonat < 0 ? "+" : "−"} ${eur(Math.abs(z.kostenMonat * (1 - z.imBasis)))}`}
-              ton={z.kostenMonat < 0 ? "minus" : "plus"}
-            />
-          ))}
-          {personalStufen(p).map((st) => (
-            <Z key={st.ab} stark l={`Laufende Abgänge ab ${deDate(st.ab)}`} sub={`= ${eur(-st.laufendMonat / MONAT)} pro Tag`} r={eur(-st.laufendMonat)} />
-          ))}
+      {p.fixMonate.length > 0 && (
+        <Abschnitt titel="Gehälter, Krankenkassen, Miete — eigene Posten am Termin">
+          <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-x-3 gap-y-0.5 text-xs tabular-nums">
+            {["Monat", "Gehälter", "Kassen", "Miete", "Summe"].map((h, i) => <span key={h} className={`text-neutral-400 ${i ? "text-right" : ""}`}>{h}</span>)}
+            {p.fixMonate.slice(0, 5).map((m) => (
+              <div key={m.monat} className="contents text-neutral-700">
+                <span>{monatLabel(m.monat)}{m.exakt ? " · Lohnabrechnung" : " · ≈"}</span>
+                <span className="text-right">{eur(m.gehalt)}</span>
+                <span className="text-right">{eur(m.kk)}</span>
+                <span className="text-right">{eur(m.miete)}</span>
+                <span className="text-right font-medium">{eur(m.gehalt + m.kk + m.miete)}</span>
+              </div>
+            ))}
+          </div>
+          <Hinweis>
+            Gehälter gehen zwischen dem 27. und dem Monatsende ab, Krankenkassen am drittletzten Bankarbeitstag, Miete am 1. Ohne Lohnabrechnung
+            gilt der übliche Monat: Mitte der letzten 3 Lohnmonate, ohne Boni, mit den eingetragenen Gehaltsänderungen. Die Lohnsteuer steht extra bei den Steuern.
+          </Hinweis>
         </Abschnitt>
       )}
+      <Abschnitt titel="Zusammen (üblicher Monat)">
+        <Z l="Laufende Kosten" r={eur(-p.laufendProTag * MONAT)} />
+        <Z l="Gehälter, Krankenkassen, Miete" r={eur(-p.fixProTag * MONAT)} />
+        <Z stark l="Ø laufende Abgänge" sub={`= ${eur(-(p.laufendProTag + p.fixProTag))} pro Tag`} r={eur(-(p.laufendProTag + p.fixProTag) * MONAT)} />
+      </Abschnitt>
       {weg.length > 0 && (
         <Abschnitt titel="Fällt weg (abgehakt)">
           {weg.map((g) => (
             <Z key={g.kategorie} l={<span className="text-neutral-400 line-through">{katLabel(g.kategorie)}</span>} r={<span className="text-neutral-400 line-through">{eur(proMonat(g.summe))}</span>} />
           ))}
-        </Abschnitt>
-      )}
-      {gehalt && ueberGehalt && (
-        <Abschnitt titel="Wofür der Übertrag aufs Gehaltskonto ausgegeben wird">
-          {gehalt.ausgaben.filter((a) => Math.abs(proMonat(a.summe)) >= 1).map((a) => (
-            <Z key={a.kategorie} l={katLabel(a.kategorie)} r={eur(proMonat(a.summe))} />
-          ))}
-          <Z stark l="Ausgaben Targobank" sub={`eingegangen (Überträge): ${eur((gehalt.eingang / tage) * MONAT)} / Monat`} r={eur(proMonat(gehalt.ausgaben.reduce((s, a) => s + a.summe, 0)))} />
-          <Hinweis>Nur zur Erklärung — gezählt wird einmal, nämlich der Übertrag von der Sparkasse (oben). Die Ausgaben auf der Targobank selbst kommen nicht noch einmal dazu.</Hinweis>
         </Abschnitt>
       )}
       <Hinweis>
@@ -413,16 +386,12 @@ function LaufendInfo({ roh, p, e }: { roh: LiqRohdaten; p: PrognoseErgebnis; e: 
 }
 
 const ZAHL_NAMEN: Record<string, string> = { lieferant: "Amanda", manuell: "Ebru-Raten", nachbestellung: "Nachbestellungen", einfuhr: "Einfuhrabgaben", steuer: "Steuern", einzel: "Geplante Einzelzahlungen" };
+const FIX_NAMEN = { gehalt: "Gehälter", kk: "Krankenkassen", miete: "Miete" } as const;
 
-/** Tagesgenaue Ansicht: Einnahmen − laufende Abgänge bis einschließlich `bis` (sonst null). */
+/** Einnahmen (nach Wochentag) − laufende Abgänge bis einschließlich `bis` (sonst null). */
 function flussBis(p: PrognoseErgebnis, bis: string): number | null {
   if (!p.tagesFluss) return null;
   return p.tagesFluss.filter((f) => f.datum <= bis).reduce((s, f) => s + f.einnahmen + f.abgaenge.reduce((a, x) => a + x.betrag, 0), 0);
-}
-
-/** Ø-Ansicht: Entlastung bis `bis`, weil Geld schon auf dem Gehaltskonto liegt (tagesgenau steckt sie in tagesFluss → 0). */
-function vorausBis(p: PrognoseErgebnis, bis: string): number {
-  return (p.gehaltVoraus?.proTag ?? []).filter((x) => x.datum <= bis).reduce((s, x) => s + x.betrag, 0);
 }
 
 function abgaengeBis(p: PrognoseErgebnis, bis: string) {
@@ -433,7 +402,7 @@ function abgaengeBis(p: PrognoseErgebnis, bis: string) {
     if (x.datum > bis) continue;
     if (x.art === "aktion") aktion += x.betrag;
     else {
-      const name = x.art === "steuer" && x.betrag > 0 ? "Steuer-Erstattungen" : ZAHL_NAMEN[x.art] ?? x.art;
+      const name = x.art === "steuer" && x.betrag > 0 ? "Steuer-Erstattungen" : x.art === "fix" ? FIX_NAMEN[x.fix ?? "gehalt"] : ZAHL_NAMEN[x.art] ?? x.art;
       sum.set(name, (sum.get(name) ?? 0) + x.betrag);
     }
   }
@@ -442,27 +411,28 @@ function abgaengeBis(p: PrognoseErgebnis, bis: string) {
 
 /** Pro Tag je Zeitraum: Normalwert und die Flaute-Abschnitte nach der Aktion, wie sie in der Kurve landen. */
 function ZeitraeumeProTag({ p, flaute }: { p: PrognoseErgebnis; flaute: Array<{ von: string; bis: string; faktor: number }> }) {
-  const personal = p.personal ?? [];
-  if (!flaute.length && !personal.some((z) => z.ab > p.start)) return null;
+  const fixAm = (d: string) => p.fixMonate.find((m) => m.monat === d.slice(0, 7))?.normal ?? -p.fixProTag * MONAT;
+  // Monate, ab denen sich Gehälter ändern (Erhöhung, Kündigung)
+  const wechsel = p.fixMonate.filter((m, i) => i > 0 && Math.abs(m.normal - p.fixMonate[i - 1].normal) >= 50).map((m) => `${m.monat}-01`);
+  if (!flaute.length && !wechsel.length) return null;
   const ende = p.tage.at(-1)?.datum ?? p.start;
   const tagVor = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
   const tagNach = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
-  // Grenzen: Beginn/Ende jeder Flaute + jeder Gehalts-Stichtag im Zeitraum
+  // Grenzen: Beginn/Ende jeder Flaute + Monate mit geänderten Gehältern
   const grenzen = new Set<string>([p.start]);
   for (const f of flaute) {
     grenzen.add(f.von);
     if (f.bis < ende) grenzen.add(tagNach(f.bis));
   }
-  for (const z of personal) if (z.ab > p.start && z.ab <= ende) grenzen.add(z.ab);
+  for (const d of wechsel) if (d > p.start && d <= ende) grenzen.add(d);
   const starts = [...grenzen].filter((d) => d >= p.start && d <= ende).sort();
   const zeilen = starts.map((von, i) => {
     const bis = i + 1 < starts.length ? tagVor(starts[i + 1]) : ende;
     const faktor = flaute.find((f) => f.von <= von && f.bis >= von)?.faktor ?? 1;
-    const gehalt = personal.filter((z) => z.ab <= von).reduce((s, z) => s + (z.kostenMonat * (1 - z.imBasis)) / MONAT, 0);
-    return { von, bis, faktor, gehalt };
+    return { von, bis, faktor, fix: fixAm(von) / MONAT };
   });
   return (
-    <Abschnitt titel="Pro Tag je Zeitraum (so landet es in der Kurve)">
+    <Abschnitt titel="Pro Tag je Zeitraum">
       <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-3 gap-y-0.5 text-xs tabular-nums">
         <span className="text-neutral-400">Zeitraum</span>
         <span className="text-right text-neutral-400">Umsatz</span>
@@ -470,9 +440,9 @@ function ZeitraeumeProTag({ p, flaute }: { p: PrognoseErgebnis; flaute: Array<{ 
         <span className="text-right text-neutral-400">Frei</span>
         {zeilen.map((z) => {
           const ein = p.einnahmenProTag * z.faktor;
-          const frei = ein + p.laufendProTag + z.gehalt;
+          const frei = ein + p.laufendProTag - z.fix;
           const flau = z.faktor < 1;
-          const notiz = [flau ? "Flaute" : "", Math.abs(z.gehalt) >= 1 ? `Gehälter ${z.gehalt < 0 ? "+" : "−"}${eur(Math.abs(z.gehalt))}/Tag` : ""].filter(Boolean).join(" · ");
+          const notiz = flau ? "Flaute" : "";
           return (
             <div key={z.von} className={`contents ${flau ? "text-amber-800" : "text-neutral-700"}`}>
               <span>{deDate(z.von)} – {deDate(z.bis)}{notiz ? ` · ${notiz}` : ""}</span>
@@ -485,41 +455,39 @@ function ZeitraeumeProTag({ p, flaute }: { p: PrognoseErgebnis; flaute: Array<{ 
       </div>
       <Hinweis>
         Flaute: nach Black Friday kaufen Kunden weniger (vorgezogen gekauft, Weihnachten, Januar) — Prozente bei der Aktion eingestellt
-        (Vorjahr laut Konto). Gehälter: Änderungen aus „Gehaltsänderungen“ in den Annahmen (Arbeitgeberkosten), sonst bleiben die laufenden Abgänge gleich.
+        (Vorjahr laut Konto). „Frei“ zieht alle Kosten umgelegt ab; im Chart gehen Gehälter, Krankenkassen und Miete an ihrem Termin ab.
       </Hinweis>
     </Abschnitt>
   );
 }
 
-function FreiInfo({ p, zeitraeume, roh, e }: { p: PrognoseErgebnis; zeitraeume: Array<{ von: string; bis: string; faktor: number }>; roh: LiqRohdaten; e: LiqEinstellungen }) {
-  const frei = p.einnahmenProTag + p.laufendProTag;
+function FreiInfo({ p, zeitraeume }: { p: PrognoseErgebnis; zeitraeume: Array<{ von: string; bis: string; faktor: number }> }) {
+  const frei = p.einnahmenProTag + p.laufendProTag + p.fixProTag;
+  const ohneFix = p.einnahmenProTag + p.laufendProTag;
   const ende = p.tage.at(-1)?.datum ?? p.start;
   const n = p.tage.length;
   const { posten, aktion, flaute } = abgaengeBis(p, ende);
   const zahlungen = posten.reduce((s, [, b]) => s + b, 0);
-  const laufend = flussBis(p, ende) ?? frei * n;
-  const personal = personalBis(roh, e, p, ende);
+  const laufend = flussBis(p, ende) ?? ohneFix * n;
   const heute = (p.heuteAbgleich ?? []).reduce((s, h) => s + h.korrektur, 0);
-  const voraus = vorausBis(p, ende);
   return (
     <>
       <Abschnitt titel="Rechnung pro Tag">
         <Z l="Ø Einnahmen" r={eur(p.einnahmenProTag)} ton="plus" />
-        <Z l="Ø laufende Abgänge" r={`− ${eur(-p.laufendProTag)}`} ton="minus" />
+        <Z l="Ø laufende Kosten" sub="Versand, Material, Software …" r={`− ${eur(-p.laufendProTag)}`} ton="minus" />
+        <Z l="Gehälter, Krankenkassen, Miete" sub={`${eur(-p.fixProTag * MONAT)} pro Monat, umgelegt`} r={`− ${eur(-p.fixProTag)}`} ton="minus" />
         <Z stark l="Frei pro Tag" sub={`≈ ${eur(frei * MONAT)} pro Monat${zeitraeume.length ? " · Normalwert, ohne Flaute" : ""}`} r={eur(frei)} />
       </Abschnitt>
       <ZeitraeumeProTag p={p} flaute={zeitraeume} />
       <Abschnitt titel={`Im Vorschau-Zeitraum (${deDate(p.start)} – ${deDate(ende)}, ${n} Tage)`}>
-        <Z l="Frei angespart" sub={p.tagesFluss ? `${n} Tage, tagesgenau` : `${n} Tage × ${eur(frei)}`} r={eur(laufend)} ton="plus" />
+        <Z l="Einnahmen − laufende Kosten" sub={`${n} Tage, Ø ${eur(ohneFix)} / Tag`} r={eur(laufend)} ton="plus" />
         {aktion > 0 && <Z l="Aktionen (Mehrumsatz)" r={`+ ${eur(aktion)}`} ton="plus" />}
         {flaute < -1 && <Z l="Flaute nach der Aktion" sub="weniger Umsatz als normal (Annahme bei der Aktion)" r={`− ${eur(-flaute)}`} ton="minus" />}
         {posten.map(([name, b]) => (
           <Z key={name} l={name} r={b < 0 ? `− ${eur(-b)}` : `+ ${eur(b)}`} ton={b < 0 ? "minus" : "plus"} />
         ))}
-        {Math.abs(personal) >= 1 && <Z l="Gehaltsänderungen" sub="Erhöhungen / Kündigungen (laufende Abgänge)" r={`${personal >= 0 ? "+" : "−"} ${eur(Math.abs(personal))}`} ton={personal >= 0 ? "plus" : "minus"} />}
-        {voraus >= 1 && <Z l="Liegt schon auf dem Gehaltskonto" sub="muss nicht nochmal übertragen werden" r={`+ ${eur(voraus)}`} ton="plus" />}
         {Math.abs(heute) >= 1 && <Z l="Heute schon gebucht" sub="steckt im Startstand, nicht nochmal geschätzt" r={`${heute >= 0 ? "+" : "−"} ${eur(Math.abs(heute))}`} ton={heute >= 0 ? "plus" : "minus"} />}
-        <Z stark l="Bleibt im Zeitraum" sub="ohne Startstand" r={eur(laufend + aktion + flaute + zahlungen + personal + heute + voraus)} />
+        <Z stark l="Bleibt im Zeitraum" sub="ohne Startstand" r={eur(laufend + aktion + flaute + zahlungen + heute)} />
       </Abschnitt>
       <Hinweis>
         „Frei“ ist das, was nach Miete, Gehältern &amp; Co. übrig bleibt — daraus müssen Lieferanten, Einfuhrabgaben und Steuern bezahlt werden.
@@ -529,26 +497,22 @@ function FreiInfo({ p, zeitraeume, roh, e }: { p: PrognoseErgebnis; zeitraeume: 
   );
 }
 
-function TiefpunktInfo({ p, e, roh }: { p: PrognoseErgebnis; e: LiqEinstellungen; roh: LiqRohdaten }) {
+function TiefpunktInfo({ p, e }: { p: PrognoseErgebnis; e: LiqEinstellungen }) {
   const { posten, aktion, flaute } = abgaengeBis(p, p.tiefpunkt.datum);
   const zahlungen = posten.reduce((s, [, b]) => s + b, 0);
   const tageBis = p.tage.findIndex((t) => t.datum === p.tiefpunkt.datum) + 1;
   const frei = p.einnahmenProTag + p.laufendProTag;
   const laufend = flussBis(p, p.tiefpunkt.datum) ?? frei * tageBis;
   // Was nicht aufgeht (Rundung; Zahlungen am Tiefpunkt-Tag nach dem tiefsten Stand)
-  const personal = personalBis(roh, e, p, p.tiefpunkt.datum);
   const heute = (p.heuteAbgleich ?? []).filter((h) => h.datum <= p.tiefpunkt.datum).reduce((s, h) => s + h.korrektur, 0);
-  const voraus = vorausBis(p, p.tiefpunkt.datum);
-  const rest = p.tiefpunkt.saldo - p.startSaldoGesamt - laufend - aktion - flaute - zahlungen - personal - heute - voraus;
+  const rest = p.tiefpunkt.saldo - p.startSaldoGesamt - laufend - aktion - flaute - zahlungen - heute;
   return (
     <>
       <Abschnitt titel={`Vom Startstand bis zum ${deDate(p.tiefpunkt.datum)}`}>
-        <Z l="Startstand (Konto + PayPal)" r={eur(p.startSaldoGesamt)} />
-        <Z l="Frei (Einnahmen − laufende Abgänge)" sub={p.tagesFluss ? `${tageBis} Tage, tagesgenau (Ø ${eur(frei)} / Tag)` : `${tageBis} Tage × ${eur(frei)}`} r={`${laufend >= 0 ? "+" : "−"} ${eur(Math.abs(laufend))}`} ton={laufend >= 0 ? "plus" : "minus"} />
+        <Z l="Startstand (alle Konten)" r={eur(p.startSaldoGesamt)} />
+        <Z l="Einnahmen − laufende Kosten" sub={`${tageBis} Tage, Ø ${eur(frei)} / Tag`} r={`${laufend >= 0 ? "+" : "−"} ${eur(Math.abs(laufend))}`} ton={laufend >= 0 ? "plus" : "minus"} />
         {aktion > 0 && <Z l="Aktionen (Mehrumsatz)" r={`+ ${eur(aktion)}`} ton="plus" />}
         {flaute < -1 && <Z l="Flaute nach der Aktion" sub="weniger Umsatz als normal (Annahme bei der Aktion)" r={`− ${eur(-flaute)}`} ton="minus" />}
-        {Math.abs(personal) >= 1 && <Z l="Gehaltsänderungen" r={`${personal >= 0 ? "+" : "−"} ${eur(Math.abs(personal))}`} ton={personal >= 0 ? "plus" : "minus"} />}
-        {voraus >= 1 && <Z l="Liegt schon auf dem Gehaltskonto" sub="muss nicht nochmal übertragen werden" r={`+ ${eur(voraus)}`} ton="plus" />}
         {Math.abs(heute) >= 1 && <Z l="Heute schon gebucht" sub="steckt im Startstand, nicht nochmal geschätzt" r={`${heute >= 0 ? "+" : "−"} ${eur(Math.abs(heute))}`} ton={heute >= 0 ? "plus" : "minus"} />}
         {posten.map(([name, b]) => (
           <Z key={name} l={name} r={b < 0 ? `− ${eur(-b)}` : `+ ${eur(b)}`} ton={b < 0 ? "minus" : "plus"} />

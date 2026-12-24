@@ -881,7 +881,7 @@ export const ladeSteuerKasse = cache(async (horizont = 100): Promise<SteuerKasse
   };
 });
 
-const PERSONAL = new Set(["aus_personal", "aus_sozialversicherung", "umbuchung_gehalt"]);
+const PERSONAL = new Set(["aus_personal", "aus_sozialversicherung"]);
 const FIX = new Set(["aus_miete", "aus_energie", "aus_telefon", "aus_versicherung", "aus_software", "aus_steuerberater", "aus_beitraege"]);
 
 export const ladePflichten = cache(async (tage = 30): Promise<PflichtenDaten> => {
@@ -904,6 +904,10 @@ export const ladePflichten = cache(async (tage = 30): Promise<PflichtenDaten> =>
   const inZeit = ergebnis.ereignisse.filter((e) => e.betrag < 0 && e.datum <= bis);
   const sum = (arten: string[]) => -inZeit.filter((e) => arten.includes(e.art)).reduce((s, e) => s + e.betrag, 0);
   const geschaetzt = (arten: string[]) => inZeit.some((e) => arten.includes(e.art) && e.schaetzung);
+
+  // Gehälter, Krankenkassen, Miete stehen mit Termin in der Vorschau (nicht im Ø)
+  const fixEv = inZeit.filter((e) => e.art === "fix");
+  for (const e of fixEv) gruppen[e.fix === "miete" ? "fixkosten" : "personal"] -= e.betrag;
 
   const add = (gruppe: PflichtPosten["gruppe"], label: string, betrag: number, g: boolean) => {
     if (betrag >= 1) posten.push({ gruppe, label, betrag: r0(betrag), geschaetzt: g });

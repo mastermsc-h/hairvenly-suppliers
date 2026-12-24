@@ -319,7 +319,7 @@ export interface HyDaten {
   serie: Array<{ tag: string; score: number }>;
 }
 
-export type LiqGruppe = "amanda" | "ebru" | "ust" | "steuer" | "einfuhr";
+export type LiqGruppe = "amanda" | "ebru" | "ust" | "steuer" | "einfuhr" | "fix";
 
 export interface LiquiditaetDaten {
   heute: string;
@@ -363,7 +363,7 @@ export type SteuerArt = "ust" | "lst" | "est" | "gewst";
 /** Steuerkasse: kommende Zahlungen ans Finanzamt und was danach auf dem Konto bleibt. */
 export interface SteuerKasseDaten {
   heute: string;
-  /** Konto heute (Sparkasse + ggf. PayPal, wie in der Liquiditätsvorschau). */
+  /** Alle Konten heute (Sparkasse, Targobank, ggf. PayPal, wie in der Liquiditätsvorschau). */
   konto: number;
   puffer: number;
   tageHorizont: number;

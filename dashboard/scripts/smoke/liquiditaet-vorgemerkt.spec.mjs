@@ -55,7 +55,7 @@ const p3 = L.prognose(roh({ vorgemerkt: [
   { datum: "2026-12-15", betrag: -9000, name: "YW BEAUTY", zweck: "AMANDA", kategorie: "aus_wareneinkauf" },
 ] }), E);
 check("Laufendes/Einnahmen/Ware: keine Zusatzzahlung", p3.ereignisse.filter((x) => x.vorgemerkt).length, 0);
-check("… aber gelistet mit Grund", p3.vorgemerkt.map((v) => v.text), ["steckt im Ø laufende Abgänge", "steckt im Ø Einnahmen", "läuft über die Bestellung / Rate"]);
+check("… aber gelistet mit Grund", p3.vorgemerkt.map((v) => v.text), ["steht als eigener Posten in der Vorschau", "steckt im Ø Einnahmen", "läuft über die Bestellung / Rate"]);
 check("Kurve unverändert", p3.tage.at(-1).saldo, p0.tage.at(-1).saldo);
 
 // DHL vorgemerkt (ohne eingetragene ZIT) gegen verschickte Amanda-Ware: Schätzung raus, echter Betrag rein

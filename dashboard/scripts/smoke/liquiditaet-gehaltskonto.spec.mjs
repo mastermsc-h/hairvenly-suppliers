@@ -1,7 +1,7 @@
 /**
- * SMOKE-TEST: Übertrag aufs Gehaltskonto nicht doppelt zählen (rechnung.ts gehaltVoraus)
- * User 23.12.2026: 30.000 € zur Targobank überwiesen → Kurve fiel um 30.000 €, die geplanten Überträge blieben voll drin.
- * KERN: Ein Übertrag (und das Bezahlen der Gehälter danach) verschiebt nur den Tag, nicht den Stand am Ende.
+ * SMOKE-TEST: Gehälter, Krankenkassen, Miete als eigene Posten; Gehaltskonto zählt zum Kontostand (rechnung.ts festkostenPlan)
+ * User 24.12.2026: „die entsprechenden Positionen im Chart zum realistischen Datum abziehen“; Gehälter nur noch 27.–31.
+ * KERN: Ein Übertrag zur Targobank ändert nichts; was gebucht ist, geht kein zweites Mal ab.
  * Run:  node scripts/smoke/liquiditaet-gehaltskonto.spec.mjs
  */
 import { readFileSync } from "fs";
@@ -15,74 +15,68 @@ let pass = 0, fail = 0; const fails = [];
 const check = (n, a, e) => { const x = JSON.stringify(a), y = JSON.stringify(e); if (x === y) pass++; else { fail++; fails.push(`[X] ${n}: erwartet ${y}, bekam ${x}`); } };
 const nah = (n, a, e, tol = 5) => { if (Math.abs(a - e) <= tol) pass++; else { fail++; fails.push(`[X] ${n}: erwartet ≈${e}, bekam ${a}`); } };
 
-// Überträge ~60.000/Monat: 45.000 am 29., 15.000 am 5. Einnahmen 0-neutral (3.000/Tag Mo–Fr verteilt)
-const M = 91 / (365 / 12);
-const U = 60000 * M;
 const targo = (saldo, abgerufenAm = "2026-12-23T16:00:00Z") => [{ iban: "DE21300209005360977267", saldo, stand: "2026-12-23", abgerufenAm }];
+const mon = (monat, gehalt, kk, kkAbgang = kk) => ({ monat, gehalt, kk, kkAbgang });
+const FK = (o = {}) => ({ monate: [mon("2026-09", 30000, 20000), mon("2026-10", 30000, 20000), mon("2026-11", 30000, 20000)], lohn: [], mieteMonat: 4000, mieteGebucht: [{ monat: "2026-12", betrag: 4000 }], unterwegs: 0, ...o });
 const roh = (o = {}) => ({
-  heute: "2026-12-23", startSaldo: 80000, saldoStand: "2026-12-23", konten: [], bankSalden: targo(0), gehaltskontoAbgaenge: [],
-  basis: { monate: ["2026-09", "2026-10", "2026-11"], tage: 91, einnahmen: 182000, laufend: [{ kategorie: "umbuchung_gehalt", summe: -U }], andereLieferanten: 0, monatsWerte: [],
-    gehaltskonto: { eingang: U, ausgaben: [{ kategorie: "aus_personal", summe: -U }] },
-    tagesMuster: { einnahmenWochentag: [0, 36400, 36400, 36400, 36400, 36400, 0].map((summe) => ({ summe, tage: 13 })), laufendTage: [{ kategorie: "umbuchung_gehalt", tag: 29, summe: -45000 * M }, { kategorie: "umbuchung_gehalt", tag: 5, summe: -15000 * M }] } },
+  heute: "2026-12-23", startSaldo: 80000, saldoStand: "2026-12-23", konten: [], bankSalden: targo(0), festkosten: FK(),
+  basis: { monate: ["2026-09", "2026-10", "2026-11"], tage: 91, einnahmen: 182000, laufend: [{ kategorie: "aus_versand", summe: -45500 }], andereLieferanten: 0, monatsWerte: [],
+    tagesMuster: { einnahmenWochentag: [0, 36400, 36400, 36400, 36400, 36400, 0].map((summe) => ({ summe, tage: 13 })) } },
   fxAuto: { kurs: 1.25, datum: "2026-12-01" }, bestellungen: [],
   steuern: { ustHistorie: [], ustErledigtBis: null, eustBezahlt: {}, lstLetzte: [], lstErledigtBis: null, estLetzte: null, gewstLetzte: null, quartaleErledigt: [] },
   nachbestellung: { kgProMonatAuto: 0, kgVerbrauchMonat: null, usdProKgAuto: 0, leadWochen: 6 }, ...o,
 });
 const E = { zollSatz: 0, eustSatz: 0, puffer: 0, horizontTage: 60 };
-const TG = { tagesgenau: true };
+const fix = (p) => p.ereignisse.filter((x) => x.art === "fix").map((x) => [x.datum, x.fix, x.betrag]);
 const am = (p, d) => p.tage.find((t) => t.datum === d).saldo;
-const uebertragAm = (p, d) => p.tagesFluss.find((t) => t.datum === d).abgaenge.find((a) => a.kategorie === "umbuchung_gehalt")?.betrag ?? 0;
 
-// 1) Vorher (Targobank leer) gegen nachher (30.000 rübergeschoben)
-const vor = L.prognose(roh(), E, null, TG);
-const nach = L.prognose(roh({ startSaldo: 50000, bankSalden: targo(30000), tagGebucht: [{ datum: "2026-12-23", einnahmen: 0, laufend: [{ kategorie: "umbuchung_gehalt", betrag: -30000 }], eingaengeDurch: false }] }), E, null, TG);
-nah("Vor dem 29.: 30.000 tiefer (Geld ist weg)", am(vor, "2026-12-28") - am(nach, "2026-12-28"), 30000);
-nah("Ab dem 29.: gleicher Stand wie ohne Übertrag", am(vor, "2026-12-29") - am(nach, "2026-12-29"), 0);
-nah("Am Ende gleich", am(vor, vor.tage.at(-1).datum) - am(nach, vor.tage.at(-1).datum), 0);
-nah("Rest-Übertrag am 29. = 15.000", uebertragAm(nach, "2026-12-29"), -15000);
-nah("Info: gekürzt", nach.gehaltVoraus.gekuerzt, 30000);
-check("Info: nächster Übertrag am 29.", nach.gehaltVoraus.naechster.datum, "2026-12-29");
+// 1) Termine
+check("Gehälter Dez. 2026: 27. ist So → 28.", L.fixTermin("gehalt", "2026-12"), "2026-12-28");
+const monate = Array.from({ length: 36 }, (_, i) => `${2027 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`);
+check("Gehälter: 3 Jahre lang nie im Folgemonat", monate.every((m) => L.fixTermin("gehalt", m).startsWith(m)), true);
+check("Gehälter: ab dem 27., außer es gibt danach keinen Banktag", monate.filter((m) => L.fixTermin("gehalt", m).slice(8) < "27").every((m) => L.fixTermin("gehalt", m) === "2027-02-26"), true);
+check("Krankenkassen Dez. 2025 am 23. (wie laut Konto)", L.fixTermin("kk", "2025-12"), "2025-12-23");
+check("Krankenkassen Nov. 2026 am 26. (wie laut Konto)", L.fixTermin("kk", "2026-11"), "2026-11-26");
+check("Miete Januar: Neujahr → 04.01.", L.fixTermin("miete", "2027-01"), "2027-01-04");
 
-// 2) Gehälter am 24. früher bezahlt: Guthaben sinkt, Kürzung bleibt
-const h24 = { heute: "2026-12-24", saldoStand: "2026-12-24" };
-const bez = L.prognose(roh({ ...h24, startSaldo: 50000, bankSalden: targo(2000, "2026-12-24T10:00:00Z"), gehaltskontoAbgaenge: [{ datum: "2026-12-24", betrag: -28000 }] }), E, null, TG);
-nah("Früh bezahlt: weiter nur 15.000 am 29.", uebertragAm(bez, "2026-12-29"), -15000);
-nah("Info: schon bezahlt", bez.gehaltVoraus.bezahltVoraus, 28000);
-check("Abbuchungen aus dem vorigen Lauf zählen nicht", L.prognose(roh({ gehaltskontoAbgaenge: [{ datum: "2026-12-15", betrag: -28000 }] }), E, null, TG).gehaltVoraus, null);
+// 2) Posten in der Kurve
+const p = L.prognose(roh(), E);
+check("Posten bis Mitte Februar", fix(p), [["2026-12-28", "gehalt", -30000], ["2026-12-28", "kk", -20000], ["2027-01-04", "miete", -4000], ["2027-01-27", "gehalt", -30000], ["2027-01-27", "kk", -20000], ["2027-02-01", "miete", -4000]]);
+check("Laufend ohne Gehälter, Kassen, Miete", p.laufendProTag, -500);
+nah("Umgelegt pro Tag = 54.000 × 12 / 365", p.fixProTag, (-54000 * 12) / 365, 0.01);
+nah("Kurve fällt am 28. um beide", am(p, "2026-12-28") - am(p, "2026-12-27"), 2800 - 500 - 50000, 1);
 
-// 3) Alles nach Muster bezahlt: am 30. bleibt der 5. voll geplant
-const n30 = L.prognose(roh({ heute: "2026-12-30", saldoStand: "2026-12-30", bankSalden: targo(0, "2026-12-30T10:00:00Z"), gehaltskontoAbgaenge: [{ datum: "2026-12-29", betrag: -45000 }] }), E, null, TG);
-nah("Nach Muster bezahlt: 05.01. unverändert", uebertragAm(n30, "2027-01-05"), -15000);
+// 3) Übertrag: Startstand enthält beide Konten → Kurve gleich, nur der Bedarf ändert sich
+const nach = L.prognose(roh({ bankSalden: targo(30000) }), E);
+check("Übertrag ändert die Kurve nicht", JSON.stringify(nach.tage) === JSON.stringify(p.tage), true);
+check("Bedarf Gehaltskonto", nach.gehaltskonto.termine.map((t) => [t.datum, t.betrag, t.fehlt]), [["2026-12-28", 50000, 20000], ["2027-01-04", 4000, 4000], ["2027-01-27", 50000, 50000]]);
+check("Übertrag unterwegs zählt als Guthaben", L.prognose(roh({ bankSalden: targo(30000), festkosten: FK({ unterwegs: 20000 }) }), E).gehaltskonto.termine[0].fehlt, 0);
 
-// 4) Lohnabrechnung mit Mehrbetrag: vorbei + bezahlt → kürzt den nächsten Lauf nicht
-const lohn = { lohnabrechnungen: [{ monat: "2026-12", netto_summe: 45000, kk_summe: 30000 }] };
-const mehr = 75000 - (U / 91) * 31;
-const l30 = L.prognose(roh({ ...lohn, heute: "2026-12-31", saldoStand: "2026-12-31", bankSalden: targo(0, "2026-12-31T10:00:00Z"), gehaltskontoAbgaenge: [{ datum: "2026-12-29", betrag: -45000 - mehr }] }), E, null, TG);
-nah("Bonus-Mehrbetrag bezahlt: 05.01. bleibt voll", uebertragAm(l30, "2027-01-05"), -15000);
-const l24 = L.prognose(roh({ ...lohn, ...h24, bankSalden: targo(0, "2026-12-24T10:00:00Z"), gehaltskontoAbgaenge: [{ datum: "2026-12-24", betrag: -45000 - mehr }] }), E, null, TG);
-nah("Alles inkl. Bonus schon bezahlt: bis 05.01. bleiben genau 15.000 (Kurve gesamt)", am(l24, "2027-01-05") - 80000 - l24.tagesFluss.filter((t) => t.datum <= "2027-01-05").reduce((s, t) => s + t.einnahmen, 0), -15000);
+// 4) Früh bezahlt → kein zweites Mal
+const m4 = FK().monate;
+const bez = L.prognose(roh({ startSaldo: 50000, festkosten: FK({ monate: [...m4, mon("2026-12", 30000, 0)] }) }), E);
+check("Gehälter schon bezahlt: nur Kassen im Dezember", fix(bez).filter((x) => x[0] < "2027-01").map((x) => x[1]), ["kk"]);
+nah("Früh bezahlt: danach gleicher Stand", am(bez, "2026-12-29"), am(p, "2026-12-29"));
+const teil = L.prognose(roh({ festkosten: FK({ monate: [...m4, mon("2026-12", 12000, 0)] }) }), E);
+check("Teil bezahlt: Rest", fix(teil)[0], ["2026-12-28", "gehalt", -18000]);
 
-const l23 = L.prognose(roh({ ...lohn, bankSalden: targo(30000) }), E, null, TG);
-nah("Nächster Übertrag enthält den Mehrbetrag am selben Tag", l23.gehaltVoraus.naechster.betrag, -15000 - mehr);
+// 5) Termin vorbei, aber nicht gebucht → heute; ab Mitte des Folgemonats erledigt
+const spaet = { heute: "2027-01-05", saldoStand: "2027-01-05" };
+check("Nicht gebucht: bleibt offen (heute)", fix(L.prognose(roh(spaet), E)).filter((x) => x[1] === "gehalt")[0], ["2027-01-05", "gehalt", -30000]);
+check("Nach dem 15. gilt der Vormonat als erledigt", fix(L.prognose(roh({ heute: "2027-01-18", saldoStand: "2027-01-18" }), E)).filter((x) => x[1] === "gehalt")[0][0], "2027-01-27");
 
-// 5) Mehr drüben als in diesem Lauf nötig → kürzt den nächsten weiter, nie ins Plus
-const viel = L.prognose(roh({ bankSalden: targo(70000) }), E, null, TG);
-check("Viel Guthaben: 29. und 05. ohne Übertrag", [uebertragAm(viel, "2026-12-29"), uebertragAm(viel, "2027-01-05")], [0, 0]);
-nah("Viel Guthaben: Rest kürzt den 29.01.", uebertragAm(viel, "2027-01-29"), -35000);
+// 6) Lohnabrechnung schlägt die Schätzung, Nachberechnung (Gutschrift + neue Lastschrift) zählt nur mit Lastschriften
+const lohn = L.prognose(roh({ festkosten: FK({ lohn: [{ monat: "2026-12", gehalt: 43631, kk: 28859 }] }) }), E);
+check("Dezember laut Lohnabrechnung", fix(lohn).slice(0, 2).map((x) => x[2]), [-43631, -28859]);
+check("Dezember exakt, Januar geschätzt", lohn.fixMonate.slice(0, 2).map((m) => m.exakt), [true, false]);
 
-// 6) Ø-Ansicht: gleicher Stand am Ende des Laufs, wenn wirklich Geld drüben liegt
-const oVor = L.prognose(roh(), E), oNach = L.prognose(roh({ startSaldo: 35000, bankSalden: targo(45000) }), E);
-nah("Ø: ab 16.01. nur um das zu wenig Gerechnete auseinander", am(oNach, "2027-01-16") - am(oVor, "2027-01-16"), -45000 + (60000 / (365 / 12)) * 25 - 15000, 20);
-check("Ø: Entlastung nie über dem Guthaben", oNach.gehaltVoraus.proTag.reduce((s, x) => s + x.betrag, 0) <= 45001, true);
-check("Ø ohne Guthaben: unverändert", oVor.gehaltVoraus, null);
+// 7) Termin von Hand
+const hand = L.prognose(roh(), { ...E, fixTermine: { "gehalt|2026-12": "2026-12-30" } });
+check("Verschoben auf den 30.", hand.ereignisse.filter((x) => x.fix === "gehalt")[0].datum + hand.ereignisse.filter((x) => x.fix === "gehalt")[0].verschoben, "2026-12-30true");
 
-// 7) Schutz: veralteter Stand / kein Gehaltskonto / Kategorie ausgeblendet → wie bisher
-check("Stand älter als 2 Tage: nicht verrechnet", L.prognose(roh({ bankSalden: targo(30000, "2026-12-19T10:00:00Z") }), E, null, TG).gehaltVoraus, null);
-check("Kein Gehaltskonto", L.prognose(roh({ bankSalden: [] }), E, null, TG).gehaltVoraus, null);
-check("Überträge ausgeblendet", L.prognose(roh({ bankSalden: targo(30000) }), { ...E, ausgeblendeteKategorien: ["umbuchung_gehalt"] }, null, TG).gehaltVoraus, null);
-check("Kurve = Start + Fluss (tagesgenau, keine doppelte Korrektur)", Math.round(nach.tage[6].saldo), Math.round(50000 + nach.tagesFluss.slice(0, 7).reduce((s, f) => s + f.einnahmen + f.abgaenge.reduce((a, x) => a + x.betrag, 0), 0)));
-// 8) Montag: Abgänge vom Wochenende davor kommen heute
-const mo = L.prognose(roh({ heute: "2027-03-01", saldoStand: "2027-02-28", bankSalden: [] , basis: { ...roh().basis, tagesMuster: { ...roh().basis.tagesMuster, laufendTage: [{ kategorie: "umbuchung_gehalt", tag: 28, summe: -U }] } } }), E, null, TG);
-nah("Montag 01.03.: fällig vom Sonntag 28.02.", uebertragAm(mo, "2027-03-01"), -60000);
+// 8) Ohne Daten vom Gehaltskonto: Posten bleiben, Hinweis statt stiller Lücke
+const ohne = L.prognose(roh({ bankSalden: [] }), E);
+check("Kein Targobank-Stand: Posten bleiben + Hinweis", [fix(ohne).length, ohne.gehaltskonto, ohne.hinweise.some((h) => h.includes("Targobank"))], [6, null, true]);
+check("Alte Rohdaten ohne festkosten: nichts", [L.prognose(roh({ festkosten: null }), E).fixMonate.length, L.prognose(roh({ festkosten: null }), E).fixProTag], [0, 0]);
 console.log(`liquiditaet-gehaltskonto: ${pass} ok, ${fail} Fehler`);
 if (fail) { console.log(fails.join("\n")); process.exit(1); }

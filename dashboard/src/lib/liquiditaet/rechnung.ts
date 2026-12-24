@@ -116,13 +116,15 @@ export interface LiqEinstellungen {
   steuerNachzahlungen: LiqSteuerNachzahlung[];
   /** Einmalige Kosten im Basiszeitraum, die nicht wiederkehren (z.B. Bonus Mitarbeiter Nov. 2026) — aus dem Ø laufender Abgänge raus. */
   einmaligeKosten: Array<{ monat: string; betrag: number; notiz: string }>;
-  /** Gehaltsänderungen ab einem Tag (Brutto/Monat, + Erhöhung/Neueinstellung, − Kündigung) — ändern die laufenden Abgänge
-   *  um Brutto × AG_FAKTOR. Was davon schon im Basiszeitraum steckt, wird nicht doppelt gezählt. */
+  /** Gehaltsänderungen ab einem Tag (Brutto/Monat, + Erhöhung/Neueinstellung, − Kündigung) — ändern Gehälter und
+   *  Krankenkassen um zusammen Brutto × AG_FAKTOR. Was schon in den Vergleichsmonaten steckt, zählt nicht doppelt. */
   personalAenderungen: Array<{ ab: string; bruttoMonat: number; notiz: string }>;
   /** Geplante Einzelzahlungen an einem Tag (Bonus, Anschaffung, Jahresabschluss …) — betrag > 0 = Ausgabe,
    *  einnahme = true → Eingang. Zusätzlich zum Ø, eigener Posten im Chart. Vergangene Tage zählen nicht mehr
    *  (dann schon im Kontostand). */
   geplanteZahlungen: Array<{ datum: string; betrag: number; notiz: string; einnahme?: boolean }>;
+  /** Von Hand verschobene Termine der Festkosten: "gehalt|2026-12" / "kk|2026-12" / "miete|2027-01" → YYYY-MM-DD. */
+  fixTermine: Record<string, string>;
   /** @deprecated alte Einzel-Einstellung (bis 19.11.2026) → steuerNachzahlungen */
   steuerNachzahlung?: LiqSteuerNachzahlung | null;
 }
@@ -346,6 +348,7 @@ export const LIQ_DEFAULTS: LiqEinstellungen = {
   einmaligeKosten: [],
   personalAenderungen: [],
   geplanteZahlungen: [],
+  fixTermine: {},
 };
 
 export function mitDefaults(e: Partial<LiqEinstellungen> | null | undefined): LiqEinstellungen {
@@ -656,16 +659,16 @@ export interface LiqRohdaten {
   heute: string;
   /** Importierte Lohnabrechnungen (Summen) ab dem Vormonat — exakte Personalkosten statt geplanter Bonus-Posten. */
   lohnabrechnungen?: Array<{ monat: string; netto_summe: number; kk_summe: number }>;
-  /** Saldo der Geschäftskonten (ohne Targobank-Gehaltskonto) zum Stand `saldoStand`. */
+  /** Saldo aller eigenen Konten (Sparkasse + Targobank-Gehaltskonto, inkl. Überträge dazwischen) zum Stand `saldoStand`. */
   startSaldo: number;
   saldoStand: string;
-  konten: Array<{ iban: string; saldo: number; anker: string }>;
-  /** Kontostände direkt von der Bank (FinTS) — Sparkasse als Gegenprobe, Targobank separat. Nicht Teil der Rechnung. */
+  konten: Array<{ iban: string; saldo: number; anker: string; /** Stand direkt von der Bank statt Monatsabschluss + Buchungen */ vonBank?: boolean }>;
+  /** Kontostände direkt von der Bank (FinTS) — Sparkasse als Gegenprobe, Targobank = Stand in `konten`. */
   bankSalden: Array<{ iban: string; saldo: number; stand: string; abgerufenAm: string }>;
   /** Buchungen ab heute, die schon im Startstand stecken → für diese Tage nicht nochmal schätzen (heuteAbgleich). */
   tagGebucht?: TagGebucht[];
-  /** Abbuchungen vom Gehaltskonto (Targobank) der letzten Wochen (negativ) → was schon bezahlt ist, nicht nochmal übertragen. */
-  gehaltskontoAbgaenge?: Array<{ datum: string; betrag: number }>;
+  /** Gehälter, Krankenkassen, Miete: eigene Posten an ihrem Termin (festkostenPlan). Fehlt bei alten Rohdaten. */
+  festkosten?: Festkosten | null;
   basis: {
     monate: string[];
     tage: number;
@@ -679,13 +682,8 @@ export interface LiqRohdaten {
     /** Einnahmen / laufende Abgänge je Kategorie und Konto (nur zur Erklärung). */
     einnahmenDetail?: Array<{ kategorie: string; iban: string; summe: number }>;
     laufendDetail?: Array<{ kategorie: string; iban: string; summe: number }>;
-    /** Gehaltskonto (Targobank) im Basiszeitraum: Eingänge (= Überträge) und wofür sie ausgegeben wurden. */
-    gehaltskonto?: { eingang: number; ausgaben: Array<{ kategorie: string; summe: number }> } | null;
-    /** Für die tagesgenaue Ansicht: Einnahmen je Wochentag (0 = So) und laufende Abgänge je Tag im Monat (1–31). */
-    tagesMuster?: {
-      einnahmenWochentag: Array<{ summe: number; tage: number }>;
-      laufendTage: Array<{ kategorie: string; tag: number; summe: number }>;
-    };
+    /** Einnahmen je Wochentag (0 = So) — am Wochenende bucht die Bank nichts, montags mehr. */
+    tagesMuster?: { einnahmenWochentag: Array<{ summe: number; tage: number }> };
   };
   fxAuto: { kurs: number; datum: string } | null;
   bestellungen: LiqBestellung[];
@@ -759,7 +757,7 @@ export interface LiqRohdaten {
 // ── Echter Verlauf (Vergangenheit) ──────────────────────────────────────────
 
 /** Zahlungsarten, die sich im Diagramm einzeln einblenden lassen (Vergangenheit + Vorschau). */
-export type ZahlGruppe = "amanda" | "ebru" | "einfuhr" | "steuern";
+export type ZahlGruppe = "amanda" | "ebru" | "einfuhr" | "steuern" | "fix";
 
 /** Gruppe eines geplanten Termins; null = nicht einzeln darstellbar (z.B. Aktions-Eingänge). */
 export function zahlGruppe(ev: Pick<Ereignis, "art">): ZahlGruppe | null {
@@ -767,6 +765,7 @@ export function zahlGruppe(ev: Pick<Ereignis, "art">): ZahlGruppe | null {
   if (ev.art === "manuell") return "ebru";
   if (ev.art === "einfuhr") return "einfuhr";
   if (ev.art === "steuer") return "steuern";
+  if (ev.art === "fix") return "fix";
   return null;
 }
 
@@ -825,7 +824,7 @@ export function kontoVerlauf(buchungen: VerlaufBuchung[], konten: Array<{ iban: 
 
 // ── Ereignisse + Prognose ───────────────────────────────────────────────────
 
-export type EreignisArt = "lieferant" | "manuell" | "einfuhr" | "steuer" | "nachbestellung" | "aktion" | "einzel";
+export type EreignisArt = "lieferant" | "manuell" | "einfuhr" | "steuer" | "nachbestellung" | "aktion" | "einzel" | "fix";
 
 export interface Ereignis {
   datum: string;
@@ -851,6 +850,9 @@ export interface Ereignis {
   etaPruefen?: string;
   /** Geplante Einzelzahlung: Position in e.geplanteZahlungen (Datum im Diagramm änderbar). */
   einzelIndex?: number;
+  /** Festkosten (art "fix"): was, und Schlüssel zum Verschieben (e.fixTermine). */
+  fix?: FixArt;
+  fixKey?: string;
   /** Echter Betrag aus einer Vormerkung der Bank (noch nicht gebucht). */
   vorgemerkt?: boolean;
   /** Ratenzahlung: an welchen Lieferanten. */
@@ -926,31 +928,49 @@ export interface HeuteAbgleich {
   korrektur: number;
 }
 
-/** Geld, das für Gehälter & Co. schon auf dem Gehaltskonto liegt oder dort schon bezahlt ist → kürzt die nächsten Überträge. */
-export interface GehaltVoraus {
-  /** Guthaben auf dem Gehaltskonto. */
+/** Festkosten mit festem Termin: Nettogehälter, Krankenkassen, Miete. */
+export type FixArt = "gehalt" | "kk" | "miete";
+
+export interface Festkosten {
+  /** Gebucht je LOHNmonat (nicht Buchungsmonat), positiv: Nettogehälter, Krankenkassen netto (nach AAG-Erstattungen), nur Abbuchungen. */
+  monate: Array<{ monat: string; gehalt: number; kk: number; kkAbgang: number }>;
+  /** Exakte Beträge importierter Lohnabrechnungen (Krankenkassen brutto laut Beitragsnachweisen). */
+  lohn: Array<{ monat: string; gehalt: number; kk: number }>;
+  /** Übliche Miete pro Monat und was je Mietmonat schon abgebucht ist. */
+  mieteMonat: number;
+  mieteGebucht: Array<{ monat: string; betrag: number }>;
+  /** Übertrag Sparkasse → Targobank, der dort noch nicht angekommen ist (steckt in startSaldo). */
+  unterwegs: number;
+}
+
+export interface FixMonat {
+  monat: string;
+  gehalt: number;
+  kk: number;
+  miete: number;
+  /** Beträge aus der Lohnabrechnung statt aus den letzten Monaten. */
+  exakt: boolean;
+  /** Üblicher Monat ohne Einmaliges (Gehälter + Krankenkassen + Miete) — für „pro Monat“/„pro Tag“. */
+  normal: number;
+}
+
+/** Was auf dem Gehaltskonto für die nächsten Termine fehlt. */
+export interface GehaltskontoBedarf {
   saldo: number;
-  /** In diesem Zahlungslauf früher bezahlt, als das Muster erwartet. */
-  bezahltVoraus: number;
-  /** Um so viel sind die nächsten geplanten Überträge gekürzt (positiv). */
-  gekuerzt: number;
-  /** Erster Tag, an dem wieder Geld übertragen werden muss (null = im Zeitraum nicht). */
-  naechster: { datum: string; betrag: number } | null;
-  /** Ø-Ansicht: Entlastung je Tag (die tagesgenaue Ansicht hat sie schon in tagesFluss). */
-  proTag: Array<{ datum: string; betrag: number }>;
+  termine: Array<{ datum: string; betrag: number; /** zusätzlich bis zu diesem Tag zu überweisen */ fehlt: number }>;
 }
 
 export interface PrognoseErgebnis {
   start: string;
-  gehaltVoraus?: GehaltVoraus | null;
   /** Tage, an denen Gebuchtes die Schätzung ersetzt (normalerweise nur heute). */
   heuteAbgleich?: HeuteAbgleich[];
   /** Vorgemerkte Umsätze der Bank und wie sie zählen (ersetzt Schätzung / eingerechnet / steckt im Ø). */
   vorgemerkt?: VorgemerktInfo[];
-  /** Gehaltsänderungen und ihre Wirkung auf die laufenden Abgänge. */
-  personal?: PersonalZeile[];
-  /** Summe der Gehaltsänderungen im Vorschau-Zeitraum (negativ = mehr Kosten). */
-  personalSumme?: number;
+  /** Gehälter, Krankenkassen, Miete je Monat im Zeitraum (leer = keine Daten). */
+  fixMonate: FixMonat[];
+  /** Festkosten eines üblichen Monats auf den Tag umgelegt (negativ) — für „Frei pro Tag“, NICHT in der Kurve verteilt. */
+  fixProTag: number;
+  gehaltskonto: GehaltskontoBedarf | null;
   fx: number;
   fxQuelle: "auto" | "manuell" | "standard";
   einnahmenProTag: number;
@@ -962,9 +982,10 @@ export interface PrognoseErgebnis {
   nachlaufSumme: number;
   /** Flaute je Tag (negativ) — für die Herleitung des Tiefpunkts. */
   nachlaufTage?: Array<{ datum: string; betrag: number }>;
-  /** Nur tagesgenau: Einnahmen und laufende Abgänge je Tag (sonst null = gleichmäßiger Ø). */
+  /** Einnahmen nach Wochentag und laufende Abgänge je Tag (null = alte Rohdaten ohne Muster → gleichmäßiger Ø). */
   tagesFluss?: TagesFlussTag[] | null;
-  laufendProTag: number; // negativ
+  /** Laufende Abgänge OHNE Gehälter, Krankenkassen, Miete (die stehen als eigene Posten in der Kurve); negativ. */
+  laufendProTag: number;
   andereLieferantenProTag: number; // negativ (nur wenn eingerechnet)
   ustBasis: number;
   /** Ø EUSt pro Monat aus Importen anderer Lieferanten (Ebru …), aus der Historie. */
@@ -1065,7 +1086,7 @@ interface Plan {
   fxQuelle: PrognoseErgebnis["fxQuelle"];
   ereignisse: Ereignis[];
   ustBasis: number;
-  lohnMehr: Array<{ datum: string; betrag: number }>;
+  fixMonate: FixMonat[];
   bestellInfo: Map<string, { zahlDatum: string; sofort: boolean; termin: TerminStand; usd: number; eur: number; einfuhr: { datum: string; eust: number; zoll: number } | null; teilung: Teilung | null }>;
   hinweise: string[];
   nachbestellKgMonat: number;
@@ -1280,49 +1301,178 @@ export function flauteAbschnitte(e: Pick<LiqEinstellungen, "aktion">, von: strin
     .sort((a, b) => a.von.localeCompare(b.von));
 }
 
+/** Targobank = Gehaltskonto. */
+export const GEHALTSKONTO_BLZ = "30020900";
+
 /** Arbeitgeberkosten je Euro Brutto: Brutto + Arbeitgeber-Anteil Sozialversicherung (~21 %). Lohnsteuer steckt im Brutto. */
 export const AG_FAKTOR = 1.21;
 
-export interface PersonalZeile {
-  ab: string;
-  bruttoMonat: number;
-  notiz: string;
-  /** Änderung der laufenden Abgänge pro Monat (negativ = mehr Kosten). */
-  kostenMonat: number;
-  /** Anteil, der schon im Ø des Basiszeitraums steckt (0–1). */
-  imBasis: number;
+/** Davon Krankenkassen (Arbeitnehmer + Arbeitgeber, ~42 % vom Brutto); der Rest zählt zum Gehalt. */
+export const KK_ANTEIL = 0.42;
+
+/** Bankarbeitstag (TARGET) — wie bank/auffaelligkeiten.ts, hier ohne Import (Smoke-Tests laden die Datei einzeln). */
+function istBankTag(iso: string): boolean {
+  const wd = new Date(`${iso}T00:00:00Z`).getUTCDay();
+  if (wd === 0 || wd === 6 || ["01-01", "05-01", "12-25", "12-26"].includes(iso.slice(5))) return false;
+  const y = Number(iso.slice(0, 4));
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451), n = h + l - 7 * m + 114;
+  const ostern = `${y}-${String(Math.floor(n / 31)).padStart(2, "0")}-${String((n % 31) + 1).padStart(2, "0")}`;
+  return iso !== plusTage(ostern, -2) && iso !== plusTage(ostern, 1);
+}
+const monatsLetzter = (m: string) => plusTage(`${naechsterMonat(m)}-01`, -1);
+
+/** Regeltermin einer Festkosten-Zahlung im Monat. */
+export function fixTermin(art: FixArt, monat: string): string {
+  if (art === "miete") {
+    let d = `${monat}-01`;
+    while (!istBankTag(d)) d = plusTage(d, 1);
+    return d;
+  }
+  if (art === "gehalt") {
+    // User 24.12.2026: alle Gehälter zwischen dem 27. und dem Monatsende, nicht mehr im Folgemonat
+    for (let d = `${monat}-27`; d <= monatsLetzter(monat); d = plusTage(d, 1)) if (istBankTag(d)) return d;
+    let d = `${monat}-26`;
+    while (!istBankTag(d)) d = plusTage(d, -1);
+    return d;
+  }
+  // Krankenkassen: drittletzter Bankarbeitstag; 24. und 31.12. zählen dafür nicht (Abbuchung Dez. 2025 am 23.12.)
+  let d = monatsLetzter(monat);
+  for (let n = 0; ; d = plusTage(d, -1)) if (istBankTag(d) && !["12-24", "12-31"].includes(d.slice(5)) && ++n === 3) return d;
 }
 
+const medianVon = (xs: number[]) => {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b), h = Math.floor(s.length / 2);
+  return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2;
+};
+
+/** Personalkosten? (Notiz geplanter/einmaliger Zahlungen) */
+export const PERSONAL_PLAN = /(bonus|pr(ä|ae)mie|lohn|l(ö|oe)hne|gehalt|krankenkass|sozialvers|personal|mitarbeiter|weihnachtsgeld|urlaubsgeld)/i;
+
 /**
- * Gehaltsänderungen → Korrektur der laufenden Abgänge je Tag. Eine Änderung mitten im Basiszeitraum steckt dort schon
- * anteilig im Ø (Erhöhung ab 01.11. bei Basis Sep–Nov: 1/3) — nur der Rest kommt dazu.
+ * Üblicher Monat für Gehälter + Krankenkassen: Median der letzten 3 abgeschlossenen Lohnmonate, ohne Einmaliges
+ * (Bonus) und auf den Stand VOR den eingetragenen Gehaltsänderungen zurückgerechnet; je Zielmonat kommen die dann
+ * gültigen Änderungen (Monat des Beginns anteilig) wieder dazu.
  */
-export function personalKorrektur(
-  roh: Pick<LiqRohdaten, "basis">,
-  e: Pick<LiqEinstellungen, "personalAenderungen">,
-  start: string,
-  ende: string,
-): { proTag: Map<string, number>; zeilen: PersonalZeile[] } {
-  const proTag = new Map<string, number>();
-  const zeilen: PersonalZeile[] = [];
-  const m = roh.basis.monate;
-  const bVon = m.length ? `${m[0]}-01` : null;
-  const bBis = m.length ? plusTage(`${naechsterMonat(m.at(-1) as string)}-01`, -1) : null;
-  for (const a of e.personalAenderungen ?? []) {
-    if (!a || !/^\d{4}-\d{2}-\d{2}$/.test(a.ab) || !Number.isFinite(a.bruttoMonat) || a.bruttoMonat === 0) continue;
-    const kostenMonat = r2(-a.bruttoMonat * AG_FAKTOR);
-    let imBasis = 0;
-    if (bVon && bBis) {
-      const tage = tageZwischen(bVon, bBis) + 1;
-      const ab = a.ab < bVon ? bVon : a.ab;
-      imBasis = ab > bBis ? 0 : (tageZwischen(ab, bBis) + 1) / tage;
+export function personalNormal(
+  f: Pick<Festkosten, "monate">,
+  e: Pick<LiqEinstellungen, "einmaligeKosten" | "personalAenderungen">,
+  heute: string,
+): (monat: string) => { gehalt: number; kk: number } {
+  const vor = vorMonat(heute.slice(0, 7));
+  // Nachzügler laufen bis Mitte des Folgemonats → der Vormonat zählt erst ab dem 16.
+  const fertig = f.monate
+    .filter((m) => (m.monat < vor || (m.monat === vor && Number(heute.slice(8, 10)) >= 16)) && m.gehalt > 0)
+    .sort((a, b) => b.monat.localeCompare(a.monat))
+    .slice(0, 3);
+  const aenderung = (monat: string) => {
+    let gehalt = 0, kk = 0;
+    for (const a of e.personalAenderungen ?? []) {
+      if (!a || !/^\d{4}-\d{2}-\d{2}$/.test(a.ab) || !Number.isFinite(a.bruttoMonat) || a.ab.slice(0, 7) > monat) continue;
+      const tage = Number(monatsLetzter(monat).slice(8, 10));
+      const anteil = a.ab.slice(0, 7) < monat ? 1 : (tage - Number(a.ab.slice(8, 10)) + 1) / tage;
+      kk += a.bruttoMonat * KK_ANTEIL * anteil;
+      gehalt += a.bruttoMonat * (AG_FAKTOR - KK_ANTEIL) * anteil;
     }
-    zeilen.push({ ab: a.ab, bruttoMonat: a.bruttoMonat, notiz: a.notiz, kostenMonat, imBasis: r2(imBasis) });
-    const tag = (kostenMonat * (1 - imBasis) * 12) / 365;
-    if (Math.abs(tag) < 0.005) continue;
-    for (let d = a.ab > start ? a.ab : start; d <= ende; d = plusTage(d, 1)) proTag.set(d, r2((proTag.get(d) ?? 0) + tag));
+    return { gehalt, kk };
+  };
+  const bereinigt = fertig.map((m) => {
+    const einmalig = (e.einmaligeKosten ?? []).filter((k) => k.monat === m.monat && PERSONAL_PLAN.test(k.notiz ?? "")).reduce((s, k) => s + Math.max(0, k.betrag), 0);
+    // Bonus auf Gehalt/Krankenkassen aufteilen: nach dem, was der Monat jeweils über den anderen liegt
+    const andere = fertig.filter((x) => x !== m);
+    const mehrG = Math.max(0, m.gehalt - medianVon(andere.map((x) => x.gehalt))), mehrK = Math.max(0, m.kk - medianVon(andere.map((x) => x.kk)));
+    const abzug = andere.length ? Math.min(einmalig, mehrG + mehrK) : 0;
+    const anteilG = mehrG + mehrK > 0 ? mehrG / (mehrG + mehrK) : 0;
+    const ae = aenderung(m.monat);
+    return { gehalt: m.gehalt - abzug * anteilG - ae.gehalt, kk: m.kk - abzug * (1 - anteilG) - ae.kk };
+  });
+  const g0 = medianVon(bereinigt.map((x) => x.gehalt)), k0 = medianVon(bereinigt.map((x) => x.kk));
+  return (monat) => {
+    if (!fertig.length) return { gehalt: 0, kk: 0 };
+    const ae = aenderung(monat);
+    return { gehalt: r2(Math.max(0, g0 + ae.gehalt)), kk: r2(Math.max(0, k0 + ae.kk)) };
+  };
+}
+
+/** Bis zum 15. des Folgemonats gilt eine nicht (ganz) gebuchte Zahlung als „noch offen“, danach als erledigt. */
+const FIX_NACHLAUF_TAG = 15;
+
+/**
+ * Gehälter, Krankenkassen und Miete als eigene Posten am Termin (User 24.12.2026: „die Positionen im Chart zum
+ * realistischen Datum abziehen“). Das Gehaltskonto zählt zum Kontostand, Überträge dorthin ändern die Kurve nicht.
+ * Was für den Monat schon abgebucht ist, fällt weg — früher bezahlte Gehälter zählen also nie doppelt.
+ */
+export function festkostenPlan(roh: Pick<LiqRohdaten, "festkosten" | "heute">, e: LiqEinstellungen, start: string, ende: string): { ereignisse: Ereignis[]; monate: FixMonat[] } {
+  const f = roh.festkosten;
+  if (!f) return { ereignisse: [], monate: [] };
+  const normal = personalNormal(f, e, roh.heute);
+  const ereignisse: Ereignis[] = [];
+  const monate: FixMonat[] = [];
+  const NAME: Record<FixArt, string> = { gehalt: "Gehälter", kk: "Krankenkassen", miete: "Miete" };
+  const startMonat = start.slice(0, 7);
+  for (let m = vorMonat(startMonat); m <= ende.slice(0, 7) || m <= naechsterMonat(startMonat); m = naechsterMonat(m)) {
+    const lohn = f.lohn.find((x) => x.monat === m) ?? null;
+    const n = normal(m);
+    const gebucht = f.monate.find((x) => x.monat === m);
+    const mieteWeg = f.mieteGebucht.find((x) => x.monat === m)?.betrag ?? 0;
+    const soll: Record<FixArt, number> = { gehalt: lohn?.gehalt ?? n.gehalt, kk: lohn?.kk ?? n.kk, miete: f.mieteMonat };
+    const weg: Record<FixArt, number> = { gehalt: gebucht?.gehalt ?? 0, kk: (lohn ? gebucht?.kkAbgang : gebucht?.kk) ?? 0, miete: mieteWeg };
+    if (m >= startMonat) monate.push({ monat: m, gehalt: r2(soll.gehalt), kk: r2(soll.kk), miete: r2(soll.miete), exakt: !!lohn, normal: r2(n.gehalt + n.kk + f.mieteMonat) });
+    for (const art of ["gehalt", "kk", "miete"] as const) {
+      if (soll[art] <= 0) continue;
+      const rest = r2(soll[art] - weg[art]);
+      // Kleine Reste sind Ungenauigkeit der Schätzung, keine offene Zahlung
+      const exakt = art !== "miete" && !!lohn;
+      if (rest < (weg[art] > 0 ? (exakt ? 250 : Math.max(500, soll[art] * 0.25)) : 1)) continue;
+      const key = `${art}|${m}`;
+      const regel = fixTermin(art, m);
+      const hand = e.fixTermine?.[key];
+      let datum = hand ?? regel;
+      const frist = `${art === "miete" ? m : naechsterMonat(m)}-${FIX_NACHLAUF_TAG}`;
+      const offen = datum < start;
+      if (offen) {
+        if (start > frist) continue;
+        datum = start;
+      }
+      if (datum > ende) continue;
+      const name = `${NAME[art]} ${m.slice(5, 7)}/${m.slice(0, 4)}`;
+      ereignisse.push({
+        datum,
+        betrag: -rest,
+        art: "fix",
+        fix: art,
+        fixKey: key,
+        label: `${name}${weg[art] > 0 ? " (Rest)" : ""}${offen ? " — noch nicht abgebucht" : ""}`,
+        ...(exakt || art === "miete" ? {} : { schaetzung: true }),
+        ...(offen ? { sofort: true } : {}),
+        ...(hand && !offen && hand !== regel ? { verschoben: true } : {}),
+        rechnung: [
+          { text: exakt ? `${NAME[art]} laut Lohnabrechnung` : art === "miete" ? "übliche Miete" : "üblicher Monat (letzte 3 Lohnmonate, ohne Boni, mit Gehaltsänderungen)", betrag: r2(soll[art]) },
+          ...(weg[art] !== 0 ? [{ text: "davon schon gebucht", betrag: r2(-weg[art]) }] : []),
+        ],
+      });
+    }
   }
-  return { proTag, zeilen: zeilen.sort((x, y) => x.ab.localeCompare(y.ab)) };
+  return { ereignisse, monate };
+}
+
+/** Reicht das Guthaben auf dem Gehaltskonto für die nächsten Gehälter, Krankenkassen und Mieten? */
+export function gehaltskontoBedarf(roh: Pick<LiqRohdaten, "bankSalden" | "festkosten">, ereignisse: Ereignis[], anzahl = 3): GehaltskontoBedarf | null {
+  const konto = (roh.bankSalden ?? []).find((b) => b.iban.slice(4, 12) === GEHALTSKONTO_BLZ);
+  if (!konto || !roh.festkosten) return null;
+  const saldo = r2(konto.saldo + roh.festkosten.unterwegs);
+  const proTag = new Map<string, number>();
+  for (const x of ereignisse) if (x.art === "fix") proTag.set(x.datum, (proTag.get(x.datum) ?? 0) - x.betrag);
+  let summe = 0, ueberwiesen = 0;
+  const termine = [...proTag.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(0, anzahl).map(([datum, betrag]) => {
+    summe += betrag;
+    const fehlt = r2(Math.max(0, summe - saldo - ueberwiesen));
+    ueberwiesen += fehlt;
+    return { datum, betrag: r2(betrag), fehlt };
+  });
+  return { saldo, termine };
 }
 
 export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzenario | null = null): Plan {
@@ -1457,46 +1607,10 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
     });
   }
 
-  // 0b2) Lohnabrechnung importiert → Personalkosten des Monats exakt: Mehrbetrag gegenüber dem Ø im Basiszeitraum
-  //      (Überträge aufs Gehaltskonto) am Krankenkassen-Termin. Geplante Bonus-/Lohn-Posten dieses Monats entfallen.
-  const lohnMonate = new Set<string>();
-  /** Mehrbetrag der Lohnabrechnungen je Termin, auch wenn der schon vorbei ist (gehaltVoraus). */
-  const lohnMehr: Array<{ datum: string; betrag: number }> = [];
-  const PERSONAL_PLAN = /(bonus|pr(ä|ae)mie|lohn|l(ö|oe)hne|gehalt|krankenkass|sozialvers|personal|mitarbeiter|weihnachtsgeld|urlaubsgeld)/i;
-  if (!e.ausgeblendeteKategorien.includes("umbuchung_gehalt")) {
-    const uebertrag = -(roh.basis.laufend.find((x) => x.kategorie === "umbuchung_gehalt")?.summe ?? 0);
-    const einmaligPersonal = (e.einmaligeKosten ?? []).filter((k) => roh.basis.monate.includes(k.monat) && PERSONAL_PLAN.test(k.notiz ?? ""))
-      .reduce((s, k) => s + Math.max(0, k.betrag), 0);
-    for (const a of roh.lohnabrechnungen ?? []) {
-      lohnMonate.add(a.monat);
-      // drittletzter Bankarbeitstag (Krankenkassen-Lastschrift, Löhne um den Termin)
-      let d = plusTage(`${naechsterMonat(a.monat)}-01`, -1);
-      for (let n = 0; ; d = plusTage(d, -1)) {
-        const wt = new Date(d + "T12:00:00Z").getUTCDay();
-        if (wt !== 0 && wt !== 6 && !d.endsWith("-12-25") && !d.endsWith("-12-26")) { if (n === 2) break; n++; }
-      }
-      if (d > ende || uebertrag <= 0) continue;
-      const tageImMonat = Number(plusTage(`${naechsterMonat(a.monat)}-01`, -1).slice(8, 10));
-      // Gehaltsänderungen (Erhöhung/Kündigung) dieses Monats rechnet die Vorschau schon extra → zum Üblichen dazu
-      const mEnde = plusTage(`${naechsterMonat(a.monat)}-01`, -1);
-      const korrMonat = [...personalKorrektur(roh, e, `${a.monat}-01`, mEnde).proTag.values()].reduce((s2, x) => s2 + x, 0);
-      const ueblich = r2(((uebertrag - einmaligPersonal) / Math.max(1, roh.basis.tage)) * tageImMonat - korrMonat);
-      const exakt = r2(a.netto_summe + a.kk_summe);
-      const mehr = r2(exakt - ueblich);
-      lohnMehr.push({ datum: d, betrag: mehr });
-      if (d < start) continue;
-      if (Math.abs(mehr) < 1) continue;
-      ereignisse.push({
-        datum: d, betrag: -mehr, art: "einzel",
-        label: `Lohnabrechnung ${a.monat.slice(5, 7)}/${a.monat.slice(0, 4)}: ${mehr > 0 ? "mehr" : "weniger"} als üblich`,
-        rechnung: [
-          { text: `Löhne netto laut Lohnabrechnung`, betrag: a.netto_summe },
-          { text: `Krankenkassen laut Beitragsnachweisen`, betrag: a.kk_summe },
-          { text: `üblicher Monat (Ø Überträge aufs Gehaltskonto${einmaligPersonal ? ", ohne Einmaliges" : ""}${Math.abs(korrMonat) >= 1 ? ", mit Gehaltsänderungen" : ""}) — steckt schon in den laufenden Abgängen`, betrag: -ueblich },
-        ],
-      });
-    }
-  }
+  // 0b2) Gehälter, Krankenkassen, Miete am Termin
+  const fix = festkostenPlan(roh, e, start, ende);
+  ereignisse.push(...fix.ereignisse);
+  const lohnMonate = new Set((roh.lohnabrechnungen ?? []).map((a) => a.monat));
 
   // 0c) Geplante Einzelzahlungen (Annahmen): eigener Posten am Tag; Vergangenheit steckt schon im Kontostand
   for (const [einzelIndex, z] of (e.geplanteZahlungen ?? []).entries()) {
@@ -2073,13 +2187,17 @@ export function erstellePlan(roh: LiqRohdaten, e: LiqEinstellungen, sz: LiqSzena
       ? "läuft über die Bestellung / Rate"
       : v.betrag > 0
         ? "steckt im Ø Einnahmen"
-        : "steckt im Ø laufende Abgänge";
+        : v.kategorie === "umbuchung_gehalt"
+          ? "Übertrag zwischen euren Konten"
+          : ["aus_personal", "aus_sozialversicherung", "aus_miete"].includes(v.kategorie)
+            ? "steht als eigener Posten in der Vorschau"
+            : "steckt im Ø laufende Abgänge";
     vorgemerktInfo.push({ ...v, behandlung: "im_schnitt", text: grund });
   }
 
   // Innerhalb eines Tages: Eingänge vor Ausgängen, sonst stabil
   ereignisse.sort((a, b) => a.datum.localeCompare(b.datum) || Math.sign(b.betrag) - Math.sign(a.betrag));
-  return { start, ende, fx, fxQuelle, ereignisse, vorgemerkt: vorgemerktInfo, ustBasis, eustAndereMonat, ustIstSchnitt, bestellInfo, hinweise, nachbestellKgMonat, ebruNachbestellKgMonat, einfuhrAndere, vermutungen, einnahmenKorrektur, lohnMehr, bedarf, lager, ebruNachbestellRechnungen: nbPositionen.map((x) => ({ datum: x.datum, usd: x.restUsd })) };
+  return { start, ende, fx, fxQuelle, ereignisse, vorgemerkt: vorgemerktInfo, ustBasis, eustAndereMonat, ustIstSchnitt, bestellInfo, hinweise, nachbestellKgMonat, ebruNachbestellKgMonat, einfuhrAndere, vermutungen, einnahmenKorrektur, fixMonate: fix.monate, bedarf, lager, ebruNachbestellRechnungen: nbPositionen.map((x) => ({ datum: x.datum, usd: x.restUsd })) };
 }
 
 function simuliere(
@@ -2183,172 +2301,37 @@ export function glaetteLieferanten(
   };
 }
 
-export interface PrognoseOptionen {
-  /** Tagesgenau: Einnahmen nach Wochentag, laufende Abgänge an ihren Tagen im Monat (statt gleichmäßigem Ø). */
-  tagesgenau?: boolean;
-}
-
-const GEHALT = "umbuchung_gehalt";
-
-/** Laufende Abgänge je Tag nach dem Muster der Tage im Monat; Wochenende → nächster Werktag (auch wenn es vor `von` lag). */
-function musterAbgaenge(roh: LiqRohdaten, e: LiqEinstellungen, von: string, bis: string, laufendProTag: number): Map<string, Array<{ kategorie: string; betrag: number }>> {
-  const out = new Map<string, Array<{ kategorie: string; betrag: number }>>();
-  const m = roh.basis.tagesMuster;
-  if (!m) return out;
-  const tage = Math.max(1, roh.basis.tage);
-  const aus = new Set(e.ausgeblendeteKategorien);
-  const muster = m.laufendTage.filter((x) => !aus.has(x.kategorie));
-  const musterSumme = muster.reduce((s, x) => s + x.summe, 0);
-  // Einmaliges (Bonus …) ist im Ø schon herausgerechnet → Muster auf denselben Betrag skalieren
-  const skala = musterSumme < 0 ? (laufendProTag * tage) / musterSumme : 0;
-  const monateImBasis = tage / (365 / 12);
-  const proTagImMonat = new Map<number, Array<{ kategorie: string; betrag: number }>>();
-  for (const x of muster) {
-    const b = (x.summe * skala) / monateImBasis;
-    if (Math.abs(b) < 0.5) continue;
-    proTagImMonat.set(x.tag, [...(proTagImMonat.get(x.tag) ?? []), { kategorie: x.kategorie, betrag: b }]);
-  }
-  let uebertrag: Array<{ kategorie: string; betrag: number }> = [];
-  for (let d = plusTage(von, -2); d <= bis; d = plusTage(d, 1)) {
-    const tag = Number(d.slice(8, 10));
-    const letzter = Number(monatsEndeVon(d).slice(8, 10));
-    let heute = [...uebertrag];
-    uebertrag = [];
-    for (let t = tag; t <= (tag === letzter ? 31 : tag); t++) heute.push(...(proTagImMonat.get(t) ?? []));
-    const w = new Date(`${d}T00:00:00Z`).getUTCDay();
-    if (w === 0 || w === 6) {
-      uebertrag = heute;
-      heute = [];
-    }
-    if (d < von) continue;
-    const zusammen = new Map<string, number>();
-    for (const x of heute) zusammen.set(x.kategorie, (zusammen.get(x.kategorie) ?? 0) + x.betrag);
-    out.set(d, [...zusammen.entries()].map(([kategorie, betrag]) => ({ kategorie, betrag: r2(betrag) })).sort((a, b) => a.betrag - b.betrag));
-  }
-  return out;
-}
-
-/** Ein Zahlungslauf (Gehälter, Krankenkassen, Miete) geht vom 17. bis zum 16. des Folgemonats. */
-const LAUF_AB = 17;
-
 /**
- * Überträge aufs Gehaltskonto nicht doppelt zählen (User 23.12.2026: 30.000 € zur Targobank überwiesen — die Kurve
- * fiel um 30.000 €, obwohl die geplanten Überträge Ende Dezember unverändert drinstanden). Das Muster plant die
- * Überträge an den Tagen, an denen das Geld von der Targobank abgeht. Gedeckt sind davon schon:
- * - das Guthaben auf dem Gehaltskonto (nur mit frischem Stand, ≤ 2 Tage),
- * - was dort in diesem Lauf früher bezahlt wurde als im Muster (sonst käme die Doppelzählung zurück, sobald die
- *   Gehälter raus sind und das Guthaben sinkt).
- * Beides kürzt die nächsten Überträge der Reihe nach. Ein Übertrag verschiebt so nur den Tag, nicht die Summe.
- */
-export function gehaltVoraus(
-  roh: LiqRohdaten,
-  e: LiqEinstellungen,
-  start: string,
-  ende: string,
-  laufendProTag: number,
-  /** Mehrbetrag der Lohnabrechnungen je Termin (eigener Posten in der Kurve): vor dem Start erklärt er einen Teil des Bezahlten. */
-  lohnMehr: Array<{ datum: string; betrag: number }>,
-): { info: GehaltVoraus; rest: Map<string, number> } | null {
-  const konto = (roh.bankSalden ?? []).find((b) => b.iban.slice(4, 12) === "30020900");
-  if (!konto || !roh.basis.tagesMuster || e.ausgeblendeteKategorien.includes(GEHALT)) return null;
-  if (tageZwischen(konto.abgerufenAm.slice(0, 10), roh.heute) > 2) return null;
-  const tag = Number(start.slice(8, 10));
-  const monat = start.slice(0, 7);
-  const laufVon = `${tag >= LAUF_AB ? monat : vorMonat(monat)}-${LAUF_AB}`;
-  const laufBis = `${tag >= LAUF_AB ? naechsterMonat(monat) : monat}-${LAUF_AB - 1}`;
-  const bisTag = laufBis > ende ? laufBis : ende;
-  const muster = musterAbgaenge(roh, e, laufVon, bisTag, laufendProTag);
-  const plan = [...muster.entries()].map(([datum, l]) => ({ datum, betrag: l.find((x) => x.kategorie === GEHALT)?.betrag ?? 0 }));
-  if (!plan.some((x) => x.betrag < 0)) return null;
-
-  // Vom Gehaltskonto geht etwas mehr ab, als übertragen wird (Erstattungen u. a. kommen direkt dort an) → umrechnen
-  const summe = (l: Array<{ betrag: number }>) => l.reduce((s, x) => s + x.betrag, 0);
-  const basisUebertrag = roh.basis.laufend.find((x) => x.kategorie === GEHALT)?.summe ?? 0;
-  const alleLaufend = roh.basis.laufend.filter((x) => !e.ausgeblendeteKategorien.includes(x.kategorie)).reduce((s, x) => s + x.summe, 0);
-  const proTagSchnitt = alleLaufend < 0 ? (laufendProTag * basisUebertrag) / alleLaufend : 0;
-  const basisAusgaben = (roh.basis.gehaltskonto?.ausgaben ?? []).reduce((s, x) => s + x.summe, 0);
-  const anteil = basisAusgaben < 0 ? Math.min(1, (proTagSchnitt * Math.max(1, roh.basis.tage)) / basisAusgaben) : 1;
-  const bezahlt = -summe((roh.gehaltskontoAbgaenge ?? []).filter((x) => x.datum >= laufVon && x.datum <= laufBis));
-  const erwartet = -summe(plan.filter((x) => x.datum < start)) + Math.max(0, summe(lohnMehr.filter((x) => x.datum >= laufVon && x.datum < start)));
-  const bezahltVoraus = r2(Math.max(0, bezahlt * anteil - erwartet));
-
-  const saldo = Math.max(0, konto.saldo);
-  let topf = saldo + bezahltVoraus;
-  const rest = new Map<string, number>();
-  let gekuerzt = 0;
-  let letzter = start;
-  for (const x of plan) {
-    if (x.datum < start || x.betrag >= 0) continue;
-    const k = Math.min(topf, -x.betrag);
-    topf -= k;
-    if (k > 0) letzter = x.datum;
-    if (x.datum <= ende) gekuerzt += k;
-    const bleibt = r2(x.betrag + k);
-    rest.set(x.datum, bleibt);
-  }
-  const noch = new Map(rest);
-  for (const x of lohnMehr) if (x.datum >= start) noch.set(x.datum, (noch.get(x.datum) ?? 0) - x.betrag);
-  const erster = [...noch.entries()].filter(([d, b]) => b < -1 && d <= ende).sort((a, b) => a[0].localeCompare(b[0]))[0];
-  const naechster = erster ? { datum: erster[0], betrag: r2(erster[1]) } : null;
-
-  // Ø-Ansicht: bis zum Ende des Laufs zieht der Ø je Tag gleich viel ab — nur so viel wegnehmen, wie über den
-  // wirklich noch nötigen Überträgen liegt, gleichmäßig verteilt.
-  const fenster = letzter > laufBis ? letzter : laufBis;
-  const tageRest = tageZwischen(start, fenster) + 1;
-  const noetig = -[...rest.entries()].filter(([d]) => d <= fenster).reduce((s, [, b]) => s + b, 0);
-  const entlastung = Math.min(saldo + bezahltVoraus, Math.max(0, -proTagSchnitt * tageRest - noetig));
-  const proTag: GehaltVoraus["proTag"] = [];
-  if (entlastung >= 1) for (let d = start; d <= fenster && d <= ende; d = plusTage(d, 1)) proTag.push({ datum: d, betrag: r2(entlastung / tageRest) });
-  return { info: { saldo: r2(saldo), bezahltVoraus, gekuerzt: r2(gekuerzt), naechster, proTag }, rest };
-}
-
-/**
- * Tagesgenaue Ansicht: dieselben Summen wie der Ø, aber auf die Tage verteilt, an denen das Geld wirklich fließt.
- * Einnahmen: Ø × Faktor des Wochentags (Bank bucht am Wochenende nichts, montags mehr). Laufende Abgänge: je
- * Kategorie das Muster der Tage im Monat aus dem Basiszeitraum; Tage nach Monatsende → letzter Tag, Wochenende →
- * nächster Werktag. Summe über den Basiszeitraum = Ø × Tage (auf den Euro), nur das Wann ändert sich.
+ * Einnahmen nach Wochentag (Bank bucht am Wochenende nichts, montags mehr; Summe = Ø × Tage), laufende Abgänge
+ * gleichmäßig je Tag — was einen festen Termin hat (Gehälter, Krankenkassen, Miete), steht als eigener Posten drin.
  */
 export function tagesFluss(
   roh: LiqRohdaten,
-  e: LiqEinstellungen,
   start: string,
   ende: string,
   einnahmenProTag: number,
   laufendProTag: number,
   sonstProTag: number,
   korrektur: Map<string, number>,
-  /** Noch nötige Überträge aufs Gehaltskonto je Tag (gehaltVoraus) — ersetzt das Muster dieser Kategorie. */
-  gehaltRest: Map<string, number> | null = null,
 ): { fluss: Map<string, number>; korrektur: Map<string, number>; details: TagesFlussTag[] } | null {
   const m = roh.basis.tagesMuster;
   if (!m || m.einnahmenWochentag.length !== 7) return null;
-  const tage = Math.max(1, roh.basis.tage);
   const roheSumme = m.einnahmenWochentag.reduce((s, w) => s + w.summe, 0);
   if (!(roheSumme > 0)) return null;
-  const schnitt = roheSumme / tage;
+  const schnitt = roheSumme / Math.max(1, roh.basis.tage);
   const faktor = m.einnahmenWochentag.map((w) => (w.tage > 0 ? w.summe / w.tage / schnitt : 1));
-  const muster = musterAbgaenge(roh, e, start, ende, laufendProTag);
-  const wt = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay();
   const fluss = new Map<string, number>();
   const korrNeu = new Map<string, number>();
   const details: TagesFlussTag[] = [];
   for (let d = start; d <= ende; d = plusTage(d, 1)) {
-    const w = wt(d);
-    const abgaenge = (muster.get(d) ?? [])
-      .map((x) => (gehaltRest && x.kategorie === GEHALT ? { ...x, betrag: gehaltRest.get(d) ?? x.betrag } : x))
-      .filter((x) => x.betrag !== 0);
+    const w = new Date(`${d}T00:00:00Z`).getUTCDay();
     const einnahmen = einnahmenProTag * faktor[w];
-    fluss.set(d, r2(einnahmen + abgaenge.reduce((s, x) => s + x.betrag, 0) + sonstProTag));
+    fluss.set(d, r2(einnahmen + laufendProTag + sonstProTag));
     const k = korrektur.get(d);
     if (k) korrNeu.set(d, r2(k * faktor[w]));
-    details.push({ datum: d, einnahmen: r2(einnahmen), abgaenge, ...(k ? { korrektur: r2(k * faktor[w]) } : {}) });
+    details.push({ datum: d, einnahmen: r2(einnahmen), abgaenge: laufendProTag < 0 ? [{ kategorie: "laufend", betrag: laufendProTag }] : [], ...(k ? { korrektur: r2(k * faktor[w]) } : {}) });
   }
   return { fluss, korrektur: korrNeu, details };
-}
-
-function monatsEndeVon(d: string): string {
-  const [y, mo] = d.split("-").map(Number);
-  return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10);
 }
 
 export interface TagesFlussTag {
@@ -2375,7 +2358,7 @@ export function heuteAbgleich(
   start: string,
   ende: string,
   schaetzung: (datum: string) => { einnahmen: number; abgaenge: Array<{ kategorie: string; betrag: number }> },
-  /** Kategorien, die hier nicht abgeglichen werden (ausgeblendet; Gehaltskonto, wenn gehaltVoraus das übernimmt). */
+  /** Kategorien, die hier nicht abgeglichen werden (ausgeblendet). */
   ausgeblendet: string[],
 ): HeuteAbgleich[] {
   const aus = new Set(ausgeblendet);
@@ -2400,7 +2383,7 @@ export function heuteAbgleich(
     });
 }
 
-export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null | undefined, szenario?: LiqSzenario | null, optionen?: PrognoseOptionen): PrognoseErgebnis {
+export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null | undefined, szenario?: LiqSzenario | null): PrognoseErgebnis {
   const e = mitDefaults(eIn);
   // "Nur das Nötigste": Bestellmengen nach Lagerbestand (Mindestbedarf, bis die Ziel-Reichweite erreicht ist)
   const plan = erstellePlan(roh, e, szenario?.nurNoetigstes ? szenario : null);
@@ -2409,7 +2392,7 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
   const einnahmenProTag = normal.proTag;
   const aus = new Set(e.ausgeblendeteKategorien);
   // Einmaliges im Basiszeitraum (Bonus o.ä.) wiederholt sich nicht → aus dem Ø heraus (laufend ist negativ)
-  const einmalig = (e.einmaligeKosten ?? []).filter((k) => roh.basis.monate.includes(k.monat)).reduce((s, k) => s + Math.max(0, k.betrag), 0);
+  const einmalig = (e.einmaligeKosten ?? []).filter((k) => roh.basis.monate.includes(k.monat) && !(roh.festkosten && PERSONAL_PLAN.test(k.notiz ?? ""))).reduce((s, k) => s + Math.max(0, k.betrag), 0);
   const laufendProTag = r2(Math.min(0, roh.basis.laufend.filter((x) => !aus.has(x.kategorie)).reduce((s, x) => s + x.summe, 0) + einmalig) / tage);
   const andereProTag = r2(roh.basis.andereLieferanten / tage);
   // Andere Lieferanten (Ebru …): Ware UND deren Einfuhrabgaben — die EUSt-Rückholung steckt schon in der USt
@@ -2424,37 +2407,22 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
   if (pp && !ppFrisch) plan.hinweise.push(`PayPal-Stand ist vom ${pp.abgerufenAm.slice(0, 10)} — nicht eingerechnet (Worker/PayPal-API prüfen).`);
   const startSaldo = roh.startSaldo + (ppEin && pp ? pp.saldo : 0);
 
-  const voraus = gehaltVoraus(roh, e, plan.start, plan.ende, laufendProTag, plan.lohnMehr);
-  const tg = optionen?.tagesgenau
-    ? tagesFluss(roh, e, plan.start, plan.ende, einnahmenProTag, laufendProTag, e.andereLieferantenEinrechnen ? andereGesamtProTag : 0, plan.einnahmenKorrektur, voraus?.rest ?? null)
-    : null;
+  const gk = (roh.bankSalden ?? []).find((b) => b.iban.slice(4, 12) === GEHALTSKONTO_BLZ);
+  if (roh.festkosten && !gk) plan.hinweise.push("Kein Kontostand vom Gehaltskonto (Targobank) — es fehlt im Startstand, Gehälter, Krankenkassen und Miete sind trotzdem abgezogen.");
+  else if (roh.festkosten && gk && tageZwischen(gk.abgerufenAm.slice(0, 10), roh.heute) > 2) plan.hinweise.push(`Stand des Gehaltskontos (Targobank) ist vom ${deKurz(gk.abgerufenAm.slice(0, 10))} — bitte Bankabruf prüfen.`);
+
+  const tg = tagesFluss(roh, plan.start, plan.ende, einnahmenProTag, laufendProTag, e.andereLieferantenEinrechnen ? andereGesamtProTag : 0, plan.einnahmenKorrektur);
   const korrektur = tg?.korrektur ?? plan.einnahmenKorrektur;
-  // Gehaltsänderungen (Erhöhung/Kündigung) als Korrektur der laufenden Abgänge — getrennt von der Flaute (Anzeige)
-  const personal = personalKorrektur(roh, e, plan.start, plan.ende);
   const korrGesamt = new Map(korrektur);
-  for (const [d, k] of personal.proTag) korrGesamt.set(d, r2((korrGesamt.get(d) ?? 0) + k));
-  const flauteRoh = new Map(plan.einnahmenKorrektur);
-  for (const [d, k] of personal.proTag) flauteRoh.set(d, r2((flauteRoh.get(d) ?? 0) + k));
-  // Schon auf dem Gehaltskonto liegendes Geld: tagesgenau steckt die Kürzung in tg.fluss, beim Ø je Tag
-  for (const x of voraus?.info.proTag ?? []) {
-    if (!tg) korrGesamt.set(x.datum, r2((korrGesamt.get(x.datum) ?? 0) + x.betrag));
-    flauteRoh.set(x.datum, r2((flauteRoh.get(x.datum) ?? 0) + x.betrag));
-  }
   // Heute schon Gebuchtes steckt im Startstand → aus der Tagesschätzung herausnehmen
-  const ohneAbgleich = voraus ? [...e.ausgeblendeteKategorien, GEHALT] : e.ausgeblendeteKategorien;
-  const abgleichSchnitt = heuteAbgleich(roh.tagGebucht ?? [], plan.start, plan.ende, (d) => ({
-    einnahmen: einnahmenProTag + (plan.einnahmenKorrektur.get(d) ?? 0),
-    abgaenge: [{ kategorie: "laufend", betrag: laufendProTag }],
-  }), ohneAbgleich);
   const tgAm = new Map((tg?.details ?? []).map((x) => [x.datum, x]));
-  const abgleich = tg
-    ? heuteAbgleich(roh.tagGebucht ?? [], plan.start, plan.ende, (d) => {
-        const x = tgAm.get(d);
-        return { einnahmen: (x?.einnahmen ?? 0) + (x?.korrektur ?? 0), abgaenge: x?.abgaenge ?? [] };
-      }, ohneAbgleich)
-    : abgleichSchnitt;
+  const abgleich = heuteAbgleich(roh.tagGebucht ?? [], plan.start, plan.ende, (d) => {
+    const x = tgAm.get(d);
+    return tg
+      ? { einnahmen: (x?.einnahmen ?? 0) + (x?.korrektur ?? 0), abgaenge: x?.abgaenge ?? [] }
+      : { einnahmen: einnahmenProTag + (plan.einnahmenKorrektur.get(d) ?? 0), abgaenge: [{ kategorie: "laufend", betrag: laufendProTag }] };
+  }, e.ausgeblendeteKategorien);
   for (const h of abgleich) korrGesamt.set(h.datum, r2((korrGesamt.get(h.datum) ?? 0) + h.korrektur));
-  for (const h of abgleichSchnitt) flauteRoh.set(h.datum, r2((flauteRoh.get(h.datum) ?? 0) + h.korrektur));
   let glaettung: Glaettung | null = null;
   if (szenario?.glaetten) {
     const g = glaetteLieferanten(plan.ereignisse, startSaldo, plan.start, plan.ende, proTag, korrGesamt, e.puffer, Math.max(100, szenario.minTeilEur), tg?.fluss ?? null);
@@ -2465,7 +2433,8 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
   const sim = simuliere(startSaldo, plan.start, plan.ende, proTag, plan.ereignisse, korrGesamt, tg?.fluss ?? null);
   const simAndere = e.andereLieferantenEinrechnen
     ? sim
-    : simuliere(startSaldo, plan.start, plan.ende, proTag + andereGesamtProTag, plan.ereignisse, flauteRoh);
+    : simuliere(startSaldo, plan.start, plan.ende, proTag + andereGesamtProTag, plan.ereignisse, korrGesamt,
+        tagesFluss(roh, plan.start, plan.ende, einnahmenProTag, laufendProTag, andereGesamtProTag, plan.einnahmenKorrektur)?.fluss ?? null);
 
   const bestellungen: BestellPrognose[] = [];
   for (const b of roh.bestellungen) {
@@ -2554,8 +2523,9 @@ export function prognose(roh: LiqRohdaten, eIn: Partial<LiqEinstellungen> | null
     ebruNachbestellRechnungen: plan.ebruNachbestellRechnungen,
     vorgemerkt: plan.vorgemerkt,
     heuteAbgleich: abgleich,
-    gehaltVoraus: voraus?.info.gekuerzt || voraus?.info.proTag.length ? { ...voraus.info, proTag: tg ? [] : voraus.info.proTag } : null,
-    personal: personal.zeilen,
-    personalSumme: r2([...personal.proTag.values()].reduce((s, x) => s + x, 0)),
+    fixMonate: plan.fixMonate,
+    // Üblicher Monat = der nächste volle Monat (Stand der Gehaltsänderungen dann)
+    fixProTag: r2((-(plan.fixMonate[1] ?? plan.fixMonate[0])?.normal || 0) * 12 / 365),
+    gehaltskonto: gehaltskontoBedarf(roh, plan.ereignisse),
   };
 }

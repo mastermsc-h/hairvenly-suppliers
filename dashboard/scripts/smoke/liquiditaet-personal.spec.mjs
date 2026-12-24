@@ -1,7 +1,7 @@
 /**
- * SMOKE-TEST: Gehaltsänderungen in der Liquiditätsvorschau (rechnung.ts personalKorrektur)
+ * SMOKE-TEST: Gehaltsänderungen in der Liquiditätsvorschau (rechnung.ts personalNormal)
  * User 16.12.2026: Erhöhung 2.600 → 4.800 brutto ab 01.11., Kündigungen 2.600 (ab 15.12.) und 2.700 (ab 01.01.27).
- * KERN: Kosten = Brutto × AG_FAKTOR; was schon im Basiszeitraum steckt, zählt nicht doppelt.
+ * KERN: Kosten = Brutto × AG_FAKTOR; was in den letzten Lohnmonaten schon steckt, zählt nicht doppelt; Boni nicht im üblichen Monat.
  * Run:  node scripts/smoke/liquiditaet-personal.spec.mjs
  */
 import { readFileSync } from "fs";
@@ -27,20 +27,20 @@ const aend = [
   { ab: "2026-12-15", bruttoMonat: -2600, notiz: "Kündigung A" },
   { ab: "2027-01-01", bruttoMonat: -2700, notiz: "Kündigung B" },
 ];
-const k = L.personalKorrektur(roh, { personalAenderungen: aend }, "2026-12-16", "2027-02-14");
-check("Erhöhung ab 01.11.: 30/91 schon im Ø", k.zeilen[0].imBasis, 0.33);
-check("Kosten je Monat = Brutto × 1,21", k.zeilen.map((z) => z.kostenMonat), [-2662, 3146, 3267]);
-const tag = (d) => Math.round(k.proTag.get(d) * 100) / 100;
-// 16.12.: Erhöhungsrest (−2662 × 0,67) + Kündigung A (+3146) → pro Tag (×12/365)
-check("Dezember pro Tag", tag("2026-12-20"), Math.round(((-2662 * (61 / 91) + 3146) * 12 / 365) * 100) / 100);
-check("Ab Januar alle drei", tag("2027-01-10"), Math.round(((-2662 * (61 / 91) + 3146 + 3267) * 12 / 365) * 100) / 100);
-const p0 = L.prognose(roh, E);
-const p1 = L.prognose(roh, { ...E, personalAenderungen: aend });
-const summe = [...k.proTag.values()].reduce((s, x) => s + x, 0);
-check("Kurve am Ende um die Summe besser", Math.round(p1.tage.at(-1).saldo - p0.tage.at(-1).saldo), Math.round(summe));
-check("Ergebnis listet die Zeilen", p1.personal.length, 3);
-check("Ohne Änderungen: nichts", L.prognose(roh, E).personal.length, 0);
-check("Änderung vor dem Basiszeitraum: steckt ganz im Ø", L.personalKorrektur(roh, { personalAenderungen: [{ ab: "2026-05-01", bruttoMonat: 1000, notiz: "" }] }, "2026-12-16", "2027-01-31").proTag.size, 0);
+const nah = (n, a, e, tol = 1) => check(n, Math.abs(a - e) <= tol ? "ok" : a, "ok");
+const mon = (monat, gehalt, kk) => ({ monat, gehalt, kk, kkAbgang: kk });
+const voll = (m) => m.gehalt + m.kk;
+// Sep/Okt ohne Erhöhung 50.000, November mit Erhöhung (+2.662) und Bonus (+20.000)
+const f = { monate: [mon("2026-09", 30000, 20000), mon("2026-10", 30000, 20000), mon("2026-11", 30000 + 2200 * (1.21 - 0.42) + 11500, 20000 + 2200 * 0.42 + 8500)] };
+const bonus = [{ monat: "2026-11", betrag: 20000, notiz: "Bonuszahlungen Manager" }];
+const n = L.personalNormal(f, { einmaligeKosten: bonus, personalAenderungen: aend }, "2026-12-16");
+nah("November-Niveau ohne Bonus", voll(n("2026-11")), 50000 + 2662, 60);
+nah("Januar: Erhöhung + beide Kündigungen", voll(n("2027-01")), 50000 + (2200 - 2600 - 2700) * 1.21, 60);
+nah("Dezember: Kündigung ab 15. anteilig (17/31)", voll(n("2026-12")), 50000 + (2200 - 2600 * (17 / 31)) * 1.21, 60);
+const n0 = L.personalNormal(f, { einmaligeKosten: [], personalAenderungen: [] }, "2026-12-16");
+check("Bonus-Monat zieht den üblichen Monat nicht hoch (Median)", voll(n0("2027-01")), 50000);
+check("Vormonat zählt erst ab dem 16.", voll(L.personalNormal({ monate: [...f.monate.slice(1), mon("2026-12", 90000, 1)] }, { einmaligeKosten: [], personalAenderungen: [] }, "2027-01-10")("2027-02")) < 80000, true);
+check("Keine Lohnmonate: 0", voll(L.personalNormal({ monate: [] }, { einmaligeKosten: [], personalAenderungen: aend }, "2026-12-16")("2027-01")), 0);
 // Lohnsteuer-Schätzung: Median ab 3 Werten — Bonus-Monat zieht nicht hoch (User 18.12.2026)
 const lstEv = (werte) => L.prognose({ ...roh, steuern: { ...roh.steuern, lstLetzte: werte, lstErledigtBis: "2026-11" } }, E).ereignisse.find((x) => x.steuer === "lst")?.betrag;
 check("LSt: Median bei Ausreißer", lstEv([4216, 4445, 9927]), -4445);

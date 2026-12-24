@@ -6,6 +6,8 @@
 import { plusTage, zahlGruppe, type Ereignis, type PrognoseErgebnis, type ZahlGruppe } from "./rechnung";
 
 export interface VorschauStand {
+  /** Version der Rechnung (fehlt = 1): Stände verschiedener Versionen werden nicht verglichen. */
+  rechnung?: number;
   tag: string;
   start: string;
   ende: string;
@@ -44,6 +46,7 @@ export function vorschauStand(
   lagerErsatz: boolean,
 ): VorschauStand {
   return {
+    rechnung: RECHNUNG,
     tag,
     start: p.start,
     ende: p.tage.at(-1)?.datum ?? p.start,
@@ -80,7 +83,12 @@ const GRUPPE_NAME: Record<string, string> = {
   einfuhr: "Einfuhrabgaben",
   steuer: "Steuern",
   aktion: "Aktions-Eingänge",
+  fix: "Gehälter, Krankenkassen, Miete",
 };
+
+/** Stände vor dem 24.12.2026 kannten das Gehaltskonto nicht (Gehälter steckten im Ø) — nicht mehr vergleichbar. */
+export const vergleichbar = (alt: VorschauStand) => (alt.rechnung ?? 1) === RECHNUNG;
+const RECHNUNG = 2;
 
 /** Schlüssel, um dieselbe Zahlung in zwei Ständen wiederzufinden (Raten werden gesondert verglichen). */
 function schluessel(x: VorschauStand["ereignisse"][number]): string | null {
